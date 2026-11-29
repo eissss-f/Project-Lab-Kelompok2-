@@ -61,7 +61,6 @@ export function tokenizeText(text: string): Int32Array {
 export function extractBudgetAmount(text: string): number | null {
   const lower = normalizeText(text);
 
-  // Format juta / jt, contoh: "1 juta", "1.5 juta", "1,5 jt"
   const jutaMatch = lower.match(/\b(\d+(?:[.,]\d+)?)\s*(juta|jt)\b/i);
   if (jutaMatch) {
     const num = Number(jutaMatch[1].replace(',', '.'));
@@ -70,7 +69,6 @@ export function extractBudgetAmount(text: string): number | null {
     }
   }
 
-  // Format rb / ribu / k, contoh: "100 ribu", "200rb", "50k"
   const shortMatch = lower.match(/\b(\d+(?:[.,]\d+)?)\s*(rb|ribu|k)\b/i);
   if (shortMatch) {
     const num = Number(shortMatch[1].replace(',', '.'));
@@ -79,7 +77,6 @@ export function extractBudgetAmount(text: string): number | null {
     }
   }
 
-  // Angka penuh 5-7 digit, contoh: "100000" atau "1000000"
   const fullMatch = lower.match(/\b(\d{5,7})\b/);
   if (fullMatch) {
     return Number(fullMatch[1]);
@@ -338,11 +335,7 @@ export function predictIntentFallback(text: string): string {
       cleaned
     );
 
-  if (isComparisonOrStoryQuestion) {
-    return 'luar_konteks';
-  }
-
-  if (hasUnknownItemRequest) {
+  if (isComparisonOrStoryQuestion || hasUnknownItemRequest) {
     return 'luar_konteks';
   }
 
@@ -564,7 +557,6 @@ function selectCatalogMatches(
       };
     }
 
-    // Jika budget lebih besar dari semua produk di katalog (misal 1 juta), tetap tampilkan pilihan terbaik katalog
     const topOptions = [...validItems]
       .sort((a, b) => b.price - a.price)
       .slice(0, 5);
@@ -588,6 +580,13 @@ export function getBotReplyPayloadFromIntent(
   userMessage: string,
   catalog: CatalogItem[] = []
 ): BotReplyPayload {
+  if (intent === 'luar_konteks') {
+    return {
+      text: 'Maaf kak, aku khusus bantu seputar buket ra_scrafts.id 🌸 Tanya momen, budget, custom, jadwal ambil, atau pembayaran ya.',
+      recommendations: [],
+    };
+  }
+
   const ctx = extractContext(userMessage);
 
   if (isGratitudeOrClosing(userMessage) || intent === 'terima_kasih') {
@@ -599,7 +598,7 @@ export function getBotReplyPayloadFromIntent(
 
   if (ctx.hasUnknownItemRequest && ctx.requestedSubject) {
     return {
-      text: `Maaf ya kak, untuk buket ${ctx.requestedSubject} belum tersedia di katalog ra_scrafts.id 🌸 Saat ini kami menyediakan buket Bunga, Uang, Snack, dan Boneka. Kalau mau, kakak bisa sebutkan momen atau budget-nya biar aku bantu pilihkan.`,
+      text: `Maaf ya kak, buket ${ctx.requestedSubject} belum tersedia di katalog ra_scrafts.id 🌸 Kategori yang ada: Bunga, Uang, Snack, dan Boneka.`,
       recommendations: [],
     };
   }
@@ -656,12 +655,6 @@ export function getBotReplyPayloadFromIntent(
     case 'keluhan':
       return {
         text: 'Mohon maaf atas ketidaknyamanan yang dialami kak 🙏 Boleh ceritakan detail pesanan atau kendalanya agar bisa segera ditindaklanjuti.',
-        recommendations: [],
-      };
-
-    case 'luar_konteks':
-      return {
-        text: 'Maaf ya kak, aku fokus membantu seputar buket di ra_scrafts.id 🌸 Kakak bisa tanya rekomendasi buket untuk momen tertentu, kisaran budget, cara custom, jadwal ambil, atau pembayaran.',
         recommendations: [],
       };
 
@@ -734,7 +727,7 @@ export function getBotReplyPayloadFromIntent(
 
     default:
       return {
-        text: 'Maaf ya kak, aku fokus membantu seputar buket di ra_scrafts.id 🌸 Silakan tanya rekomendasi buket sesuai momen atau budget, cara custom, jadwal ambil, atau pembayaran.',
+        text: 'Maaf kak, aku khusus bantu seputar buket ra_scrafts.id 🌸 Tanya momen, budget, custom, jadwal ambil, atau pembayaran ya.',
         recommendations: [],
       };
   }

@@ -9,12 +9,21 @@ import {
   SafeAreaView,
   ScrollView,
   Image,
-  Alert,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
+
+const webPasswordInputStyle: any =
+  Platform.OS === 'web'
+    ? {
+        WebkitAppearance: 'none',
+        appearance: 'none',
+        outlineStyle: 'none',
+      }
+    : {};
 
 export default function RegisterScreen() {
   const [namaLengkap, setNamaLengkap] = useState('');
@@ -181,6 +190,17 @@ export default function RegisterScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
+      {Platform.OS === 'web' ? (
+        <style>{`
+          input[type="password"]::-ms-reveal,
+          input[type="password"]::-ms-clear,
+          input::-webkit-credentials-auto-fill-button {
+            display: none !important;
+            -webkit-appearance: none !important;
+          }
+        `}</style>
+      ) : null}
+
       <ScrollView
         contentContainerStyle={styles.scrollContainer}
         showsVerticalScrollIndicator={false}
@@ -206,7 +226,7 @@ export default function RegisterScreen() {
               <Text style={styles.errorText}>{errorMessage}</Text>
             </View>
           ) : null}
-          
+
           {successMessage ? (
             <View style={styles.successContainer}>
               <Ionicons
@@ -283,7 +303,7 @@ export default function RegisterScreen() {
               style={styles.inputIcon}
             />
             <TextInput
-              style={styles.input}
+              style={[styles.input, webPasswordInputStyle]}
               placeholder="Password minimal 8 karakter"
               placeholderTextColor="#C49AAA"
               value={password}
@@ -314,17 +334,19 @@ export default function RegisterScreen() {
               style={styles.inputIcon}
             />
             <TextInput
-              style={styles.input}
+              style={[styles.input, webPasswordInputStyle]}
               placeholder="Ulangi password"
               placeholderTextColor="#C49AAA"
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               secureTextEntry={!showConfirmPassword}
               autoCapitalize="none"
+              autoCorrect={false}
             />
             <TouchableOpacity
               onPress={() => setShowConfirmPassword(!showConfirmPassword)}
               activeOpacity={0.7}
+              disabled={loading}
             >
               <Ionicons
                 name={showConfirmPassword ? 'eye-outline' : 'eye-off-outline'}
@@ -390,7 +412,7 @@ const styles = StyleSheet.create({
   successText: {
     color: '#2E7D32',
     fontSize: 12,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     marginLeft: 6,
     flex: 1,
   },
@@ -414,14 +436,14 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 22,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     fontWeight: '700',
     color: '#A83F68',
     marginBottom: 4,
   },
   headerSub: {
     fontSize: 12,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     color: '#A83F68',
     opacity: 0.7,
   },
@@ -439,13 +461,13 @@ const styles = StyleSheet.create({
   errorText: {
     color: '#D9534F',
     fontSize: 11,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     marginLeft: 6,
     flex: 1,
   },
   label: {
     fontSize: 12,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     fontWeight: '600',
     color: '#A83F68',
     marginBottom: 4,
@@ -467,7 +489,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     fontSize: 13,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     color: '#A83F68',
   },
   checkboxRow: {
@@ -478,12 +500,12 @@ const styles = StyleSheet.create({
   },
   checkboxText: {
     fontSize: 11,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     color: '#A83F68',
     marginLeft: 8,
   },
   boldText: {
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     fontWeight: '700',
   },
   button: {
@@ -500,7 +522,7 @@ const styles = StyleSheet.create({
   buttonText: {
     color: '#FFF8F0',
     fontSize: 14,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     fontWeight: '700',
   },
   loginLink: {
@@ -508,12 +530,12 @@ const styles = StyleSheet.create({
   },
   loginLinkText: {
     fontSize: 13,
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     fontWeight: '400',
     color: '#A83F68',
   },
   loginLinkBold: {
-    fontFamily: 'Times New Roman',
+    fontFamily: 'Poppins',
     fontWeight: '700',
   },
 });

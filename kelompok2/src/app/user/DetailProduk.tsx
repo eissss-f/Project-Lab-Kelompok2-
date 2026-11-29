@@ -6,16 +6,17 @@ import {
   TouchableOpacity,
   Image,
   ScrollView,
-  SafeAreaView,
-  StatusBar,
   Alert,
+  Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
   ShoppingCart,
   Minus,
   Plus,
+  CheckCircle2,
 } from 'lucide-react-native';
 
 import { supabase } from '../../../lib/supabase';
@@ -57,6 +58,9 @@ export default function DetailProduk() {
   const [selectedSize, setSelectedSize] = useState('S');
   const [quantity, setQuantity] = useState(1);
   const [loadingProduct, setLoadingProduct] = useState(true);
+
+  const [showCartPopup, setShowCartPopup] = useState(false);
+  const [popupMessage, setPopupMessage] = useState('');
 
   const displayName = name || 'Buket Mawar Premium';
 
@@ -169,7 +173,7 @@ export default function DetailProduk() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/user/Katalog');
+      router.replace('/user/Katalog' as any);
     }
   };
 
@@ -184,53 +188,52 @@ export default function DetailProduk() {
     selectedStock > 0 &&
     numericPrice >= 0;
 
-    const handleAddToCart = () => {
-      if (!canOrder || !selectedVariant) {
-        Alert.alert(
-          'Produk Tidak Tersedia',
-          'Ukuran ini belum tersedia atau stoknya habis.'
-        );
-        return;
-      }
-  
-      if (quantity > selectedStock) {
-        Alert.alert(
-          'Stok Tidak Cukup',
-          `Stok ukuran ${selectedSize} hanya ${selectedStock}.`
-        );
-        return;
-      }
-  
-      try {
-        cartActions.addItem({
-          name: displayName,
-          price: numericPrice,
-          variant: `${selectedSize} · ra_scrafts`,
-          image: displayImage,
-          quantity: quantity,
-        });
-  
-        // Validasi berhasil dimasukkan ke keranjang
-        Alert.alert(
-          'Berhasil',
-          'Produk berhasil dimasukkan ke keranjang!',
-          [
-            {
-              text: 'Lihat Keranjang',
-              onPress: () => router.push('/user/keranjang'),
-            },
-            { text: 'Lanjut Belanja', style: 'cancel' },
-          ],
-          { cancelable: true }
-        );
-      } catch (error) {
-        console.error('Gagal tambah ke keranjang:', error);
-        Alert.alert(
-          'Kesalahan',
-          'Gagal menyimpan produk ke keranjang.'
-        );
-      }
-    };
+  const handleAddToCart = () => {
+    if (!canOrder || !selectedVariant) {
+      Alert.alert(
+        'Produk Tidak Tersedia',
+        'Ukuran ini belum tersedia atau stoknya habis.'
+      );
+      return;
+    }
+
+    if (quantity <= 0) {
+      Alert.alert(
+        'Jumlah Tidak Valid',
+        'Pilih minimal 1 produk untuk dimasukkan ke keranjang.'
+      );
+      return;
+    }
+
+    if (quantity > selectedStock) {
+      Alert.alert(
+        'Stok Tidak Cukup',
+        `Stok ukuran ${selectedSize} hanya ${selectedStock}.`
+      );
+      return;
+    }
+
+    try {
+      cartActions.addItem({
+        name: displayName,
+        price: numericPrice,
+        variant: `${selectedSize} · ra_scrafts`,
+        image: displayImage,
+        quantity: quantity,
+      });
+
+      setPopupMessage(
+        `${displayName} (Ukuran ${selectedSize}, ${quantity}x) sudah dimasukkan ke keranjang.`
+      );
+      setShowCartPopup(true);
+    } catch (error) {
+      console.error('Gagal tambah ke keranjang:', error);
+      Alert.alert(
+        'Gagal Memasukkan',
+        'Produk gagal dimasukkan ke keranjang. Silakan coba lagi.'
+      );
+    }
+  };
 
   const handleBuyNow = () => {
     if (!canOrder || !selectedVariant) {
@@ -250,11 +253,13 @@ export default function DetailProduk() {
     }
 
     router.push({
-      pathname: '/user/checkout',
+      pathname: '/user/checkout' as any,
       params: {
+        id: productId ? String(productId) : '',
         name: displayName,
         price: numericPrice.toString(),
         variant: `${selectedSize} · ra_scrafts`,
+        size: selectedSize,
         imageUrl: displayImage,
         quantity: quantity.toString(),
       },
@@ -263,11 +268,6 @@ export default function DetailProduk() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar
-        barStyle="dark-content"
-        backgroundColor="#FFF8F0"
-      />
-
       <View style={styles.detailHeader}>
         <TouchableOpacity
           style={styles.iconBtn}
@@ -280,7 +280,7 @@ export default function DetailProduk() {
 
         <TouchableOpacity
           style={styles.iconBtn}
-          onPress={() => router.push('/user/keranjang')}
+          onPress={() => router.push('/user/keranjang' as any)}
         >
           <ShoppingCart size={20} color="#A83F68" />
         </TouchableOpacity>
@@ -403,38 +403,68 @@ export default function DetailProduk() {
           </Text>
         </View>
 
-        <View style={styles.buttonWrapper}>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={handleAddToCart}
-            disabled={!canOrder}
-            style={{ width: '100%', opacity: canOrder ? 1 : 0.6 }}
-          >
-            <CustomButton
-              title={
-                loadingProduct
-                  ? 'Memuat Produk...'
-                  : 'Masukkan ke Keranjang'
-              }
-              onPress={handleAddToCart}
-            />
-          </TouchableOpacity>
+        <View
+          style={[
+            styles.buttonWrapper,
+            { opacity: canOrder ? 1 : 0.6 },
+          ]}
+        >
+          <CustomButton
+            title={
+              loadingProduct
+                ? 'Memuat Produk...'
+                : 'Masukkan ke Keranjang'
+            }
+            onPress={canOrder ? handleAddToCart : () => {}}
+          />
         </View>
 
-        <View style={styles.buttonWrapper}>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={handleBuyNow}
-            disabled={!canOrder}
-            style={{ width: '100%', opacity: canOrder ? 1 : 0.6 }}
-          >
-            <CustomButton
-              title="Pesan Sekarang"
-              onPress={handleBuyNow}
-            />
-          </TouchableOpacity>
+        <View
+          style={[
+            styles.buttonWrapper,
+            { opacity: canOrder ? 1 : 0.6 },
+          ]}
+        >
+          <CustomButton
+            title="Pesan Sekarang"
+            onPress={canOrder ? handleBuyNow : () => {}}
+          />
         </View>
       </ScrollView>
+
+      <Modal
+        visible={showCartPopup}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCartPopup(false)}
+      >
+        <View style={styles.popupBackdrop}>
+          <View style={styles.popupCard}>
+            <CheckCircle2 size={36} color="#287A4B" />
+            <Text style={styles.popupTitle}>Sudah Dimasukkan</Text>
+            <Text style={styles.popupMessage}>{popupMessage}</Text>
+
+            <View style={styles.popupActions}>
+              <TouchableOpacity
+                style={styles.popupSecondaryBtn}
+                onPress={() => setShowCartPopup(false)}
+              >
+                <Text style={styles.popupSecondaryText}>Tutup</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.popupPrimaryBtn}
+                onPress={() => {
+                  setShowCartPopup(false);
+                  router.push('/user/keranjang' as any);
+                }}
+              >
+                <Text style={styles.popupPrimaryText}>Lihat Keranjang</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -563,5 +593,67 @@ const styles = StyleSheet.create({
   },
   buttonWrapper: {
     marginTop: 10,
+    width: '100%',
+  },
+  popupBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  popupCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFF8F0',
+    borderRadius: 20,
+    padding: 20,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E8A6BD',
+    gap: 10,
+  },
+  popupTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#A83F68',
+  },
+  popupMessage: {
+    fontSize: 13,
+    color: '#49343C',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  popupActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+    width: '100%',
+  },
+  popupSecondaryBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E8A6BD',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  popupSecondaryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#A83F68',
+  },
+  popupPrimaryBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: 'center',
+    backgroundColor: '#A83F68',
+  },
+  popupPrimaryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFF8F0',
   },
 });

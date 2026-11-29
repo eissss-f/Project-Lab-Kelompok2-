@@ -9,6 +9,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   Image,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,6 +32,21 @@ interface Message {
   recommendations?: CatalogItem[];
 }
 
+const WELCOME_TEXT =
+  'Halo! Aku asisten virtual ra_scrafts.id 🌸 Mau cari buket untuk momen apa dan budget berapa kak?';
+
+const createWelcomeMessage = (): Message => ({
+  id: 'welcome',
+  text: WELCOME_TEXT,
+  sender: 'bot',
+  recommendations: [],
+});
+
+// Disimpan di level modul agar tetap ada saat pindah layar (mis. ke DetailProduk lalu kembali),
+// dan otomatis ter-reset ke awal saat proses aplikasi ditutup / keluar dari app.
+let persistedMessages: Message[] = [createWelcomeMessage()];
+let wasInBackground = false;
+
 const QUICK_REPLIES = [
   'Harga buket budget 200 ribu',
   'Rekomendasi buket budget 100 ribu',
@@ -42,14 +59,7 @@ export default function ChatbotScreen() {
   const flatListRef = useRef<FlatList<Message>>(null);
   const [inputText, setInputText] = useState('');
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      text: 'Halo! Aku asisten virtual ra_scrafts.id 🌸 Mau cari buket untuk momen apa dan budget berapa kak?',
-      sender: 'bot',
-      recommendations: [],
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>(persistedMessages);
 
   const scrollToBottom = (animated = true) => {
     requestAnimationFrame(() => {
@@ -58,8 +68,32 @@ export default function ChatbotScreen() {
   };
 
   useEffect(() => {
+    persistedMessages = messages;
     scrollToBottom(true);
   }, [messages]);
+
+  // Reset chat hanya jika aplikasi sempat keluar ke background/inactive lalu dibuka kembali
+  useEffect(() => {
+    const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      if (nextAppState === 'background' || nextAppState === 'inactive') {
+        wasInBackground = true;
+      } else if (nextAppState === 'active' && wasInBackground) {
+        wasInBackground = false;
+        const fresh = [createWelcomeMessage()];
+        persistedMessages = fresh;
+        setMessages(fresh);
+      }
+    };
+
+    const subscription = AppState.addEventListener(
+      'change',
+      handleAppStateChange
+    );
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     const loadCatalog = async () => {
@@ -151,18 +185,17 @@ export default function ChatbotScreen() {
     const query = (customText ?? inputText).trim();
     if (!query) return;
 
+    const now = Date.now();
     const userMsg: Message = {
-      id: Date.now().toString(),
+      id: `${now}-user`,
       text: query,
       sender: 'user',
     };
 
-    setMessages((prev) => [...prev, userMsg]);
     if (!customText) setInputText('');
 
-    // Tokenisasi input menggunakan vocab.json (panjang 16)
+    // Tokenisasi & intent routing langsung lokal (instan tanpa delay)
     tokenizeText(query);
-
     const detectedIntent = predictIntentFallback(query);
     const replyPayload = getBotReplyPayloadFromIntent(
       detectedIntent,
@@ -170,14 +203,20 @@ export default function ChatbotScreen() {
       catalog
     );
 
+    const botText =
+      detectedIntent === 'luar_konteks'
+        ? 'Maaf kak, aku khusus bantu seputar buket ra_scrafts.id 🌸 Tanya momen, budget, custom, jadwal ambil, atau pembayaran ya.'
+        : replyPayload.text;
+
     const botMsg: Message = {
-      id: (Date.now() + 1).toString(),
-      text: replyPayload.text,
+      id: `${now}-bot`,
+      text: botText,
       sender: 'bot',
-      recommendations: replyPayload.recommendations,
+      recommendations:
+        detectedIntent === 'luar_konteks' ? [] : replyPayload.recommendations,
     };
 
-    setMessages((prev) => [...prev, botMsg]);
+    setMessages((prev) => [...prev, userMsg, botMsg]);
   };
 
   return (
