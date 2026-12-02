@@ -1,5 +1,4 @@
-
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -41,6 +40,7 @@ interface OrderItem {
   id: string;
   orderNumber: string;
   customerName: string;
+  rawStatus: string;
   status: string;
   statusBg: string;
   statusColor: string;
@@ -74,6 +74,11 @@ const STATUS_LABELS: Record<
     bg: "#EAF1E8",
     color: "#557153",
   },
+  siap_diambil: {
+    label: "Siap Diambil",
+    bg: "#EAF1E8",
+    color: "#557153",
+  },
   dikirim: {
     label: "Dikirim",
     bg: "#E8F0FE",
@@ -91,11 +96,23 @@ const STATUS_LABELS: Record<
   },
 };
 
+const FILTER_OPTIONS = [
+  { key: "all", label: "Semua Status" },
+  { key: "menunggu_pembayaran", label: "Menunggu Pembayaran" },
+  { key: "menunggu_verifikasi", label: "Menunggu Verifikasi" },
+  { key: "diproses", label: "Diproses" },
+  { key: "siap_diambil", label: "Siap Diambil" },
+  { key: "selesai", label: "Selesai" },
+  { key: "dibatalkan", label: "Dibatalkan" },
+] as const;
+
 export default function KelolaPesananScreen() {
   const router = useRouter();
 
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedStatus, setSelectedStatus] = useState<string>("all");
+  const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
 
   const fetchOrdersFromSupabase = useCallback(async () => {
     try {
@@ -129,9 +146,16 @@ export default function KelolaPesananScreen() {
       const formattedOrders: OrderItem[] = (data ?? []).map(
         (item: any) => {
           const products: OrderProduct[] = item.order_items ?? [];
+          const normalizedStatus = String(item.status ?? "")
+            .trim()
+            .toLowerCase();
 
-          const statusInfo = STATUS_LABELS[item.status] ?? {
-            label: item.status ?? "Status tidak diketahui",
+          const statusInfo = STATUS_LABELS[normalizedStatus] ?? {
+            label: item.status
+              ? String(item.status)
+                  .replace(/_/g, " ")
+                  .replace(/\b\w/g, (c: string) => c.toUpperCase())
+              : "Status tidak diketahui",
             bg: "#F1E8EC",
             color: "#806A72",
           };
@@ -161,6 +185,7 @@ export default function KelolaPesananScreen() {
             id: item.id,
             orderNumber: item.order_number || `ORD-${item.id}`,
             customerName: item.recipient_name || "Pelanggan",
+            rawStatus: normalizedStatus,
             status: statusInfo.label,
             statusBg: statusInfo.bg,
             statusColor: statusInfo.color,
@@ -235,6 +260,23 @@ export default function KelolaPesananScreen() {
     };
   }, [fetchOrdersFromSupabase]);
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: orders.length };
+    for (const order of orders) {
+      counts[order.rawStatus] = (counts[order.rawStatus] || 0) + 1;
+    }
+    return counts;
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    if (selectedStatus === "all") return orders;
+    return orders.filter((order) => order.rawStatus === selectedStatus);
+  }, [orders, selectedStatus]);
+
+  const activeFilterLabel =
+    FILTER_OPTIONS.find((opt) => opt.key === selectedStatus)?.label ??
+    "Semua Status";
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.headerContainer}>
@@ -273,8 +315,82 @@ export default function KelolaPesananScreen() {
           <View style={styles.sectionHeading}>
             <Text style={styles.sectionTitle}>Pesanan masuk</Text>
             <Text style={styles.sectionContext}>
-              {orders.length} pesanan
+              {filteredOrders.length} pesanan
             </Text>
+          </View>
+
+          {/* Filter Dropdown Status */}
+          <View style={styles.filterWrapper}>
+            <TouchableOpacity
+              style={styles.dropdownTrigger}
+              activeOpacity={0.8}
+              onPress={() => setDropdownOpen((prev) => !prev)}
+            >
+              <View style={styles.dropdownLeft}>
+                <Ionicons
+                  name="filter-outline"
+                  size={16}
+                  color={COLORS.primary}
+                />
+                <Text style={styles.dropdownTriggerText}>
+                  {activeFilterLabel} ({statusCounts[selectedStatus] || 0})
+                </Text>
+              </View>
+              <Ionicons
+                name={dropdownOpen ? "chevron-up" : "chevron-down"}
+                size={18}
+                color={COLORS.primary}
+              />
+            </TouchableOpacity>
+
+            {dropdownOpen && (
+              <View style={styles.dropdownMenu}>
+                {FILTER_OPTIONS.map((option, index) => {
+                  const isSelected = option.key === selectedStatus;
+                  const count = statusCounts[option.key] || 0;
+                  const isLast = index === FILTER_OPTIONS.length - 1;
+
+                  return (
+                    <TouchableOpacity
+                      key={option.key}
+                      style={[
+                        styles.dropdownItem,
+                        isSelected && styles.dropdownItemActive,
+                        isLast && { borderBottomWidth: 0 },
+                      ]}
+                      onPress={() => {
+                        setSelectedStatus(option.key);
+                        setDropdownOpen(false);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.dropdownItemText,
+                          isSelected && styles.dropdownItemTextActive,
+                        ]}
+                      >
+                        {option.label}
+                      </Text>
+                      <View
+                        style={[
+                          styles.countPill,
+                          isSelected && styles.countPillActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.countPillText,
+                            isSelected && styles.countPillTextActive,
+                          ]}
+                        >
+                          {count}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
           </View>
 
           {loading ? (
@@ -287,9 +403,13 @@ export default function KelolaPesananScreen() {
             <Text style={styles.emptyText}>
               Belum ada pesanan masuk dari pelanggan.
             </Text>
+          ) : filteredOrders.length === 0 ? (
+            <Text style={styles.emptyText}>
+              Tidak ada pesanan dengan status "{activeFilterLabel}".
+            </Text>
           ) : (
             <View style={styles.orderList}>
-              {orders.map((order) => (
+              {filteredOrders.map((order) => (
                 <View key={String(order.id)} style={styles.orderCard}>
                   <View style={styles.customerAndStatus}>
                     <View style={styles.customerIdentity}>
@@ -438,6 +558,83 @@ const styles = StyleSheet.create({
     fontWeight: "400",
     fontSize: 12,
     color: COLORS.textMuted,
+  },
+  filterWrapper: {
+    gap: 6,
+  },
+  dropdownTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  dropdownLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  dropdownTriggerText: {
+    fontFamily: "Poppins",
+    fontWeight: "600",
+    fontSize: 12,
+    color: COLORS.textDark,
+  },
+  dropdownMenu: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    overflow: "hidden",
+    shadowColor: "#7E3E55",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  dropdownItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  dropdownItemActive: {
+    backgroundColor: COLORS.lightPink,
+  },
+  dropdownItemText: {
+    fontFamily: "Poppins",
+    fontWeight: "400",
+    fontSize: 12,
+    color: COLORS.textDark,
+  },
+  dropdownItemTextActive: {
+    fontWeight: "600",
+    color: COLORS.primary,
+  },
+  countPill: {
+    backgroundColor: COLORS.bgApp,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 100,
+  },
+  countPillActive: {
+    backgroundColor: COLORS.primary,
+  },
+  countPillText: {
+    fontFamily: "Poppins",
+    fontWeight: "600",
+    fontSize: 10,
+    color: COLORS.textMuted,
+  },
+  countPillTextActive: {
+    color: COLORS.white,
   },
   emptyText: {
     textAlign: "center",

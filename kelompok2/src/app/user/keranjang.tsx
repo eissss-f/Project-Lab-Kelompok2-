@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Modal } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 
 export interface CartItem {
@@ -13,6 +14,7 @@ export interface CartItem {
 }
 
 const CART_STORAGE_KEY = 'ra_scrafts_cart_v1';
+const MAX_ITEM_QTY = 99;
 let inMemoryCart: CartItem[] = [];
 const listeners = new Set<() => void>();
 
@@ -31,17 +33,23 @@ export function loadCart(): CartItem[] {
             if (data) {
                 const parsed = JSON.parse(data);
                 if (Array.isArray(parsed)) {
-                    return parsed.map((item) => ({
-                        ...item,
-                        quantity: Number(item.quantity ?? item.qty ?? 1),
-                        qty: Number(item.quantity ?? item.qty ?? 1),
-                        selected: item.selected !== false,
-                    }));
+                    return parsed.map((item) => {
+                        const rawQty = Number(item.quantity ?? item.qty ?? 1);
+                        const safeQty = Number.isFinite(rawQty)
+                            ? Math.min(MAX_ITEM_QTY, Math.max(1, Math.floor(rawQty)))
+                            : 1;
+                        return {
+                            ...item,
+                            quantity: safeQty,
+                            qty: safeQty,
+                            selected: false,
+                        };
+                    });
                 }
             }
         } catch {}
     }
-    return inMemoryCart;
+    return inMemoryCart.map((item) => ({ ...item, selected: false }));
 }
 
 export function saveCart(items: CartItem[]) {
@@ -54,13 +62,16 @@ export function saveCart(items: CartItem[]) {
     notify();
 }
 
-inMemoryCart = loadCart();
+if (typeof window !== 'undefined') {
+    inMemoryCart = loadCart();
+}
 
 export function parsePrice(price: string | number): number {
-    if (typeof price === 'number') return price;
+    if (typeof price === 'number') return Number.isFinite(price) && price > 0 ? Math.floor(price) : 0;
     if (!price) return 0;
     const cleaned = price.toString().replace(/[^0-9]/g, '');
-    return parseInt(cleaned, 10) || 0;
+    const parsed = parseInt(cleaned, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 export const cartActions = {
@@ -70,56 +81,89 @@ export const cartActions = {
         variant?: string;
         image?: string;
         quantity?: number;
-    }) {
-        const current = loadCart();
-        const numPrice = parsePrice(newItem.price);
-        const variant = newItem.variant || 'Standard';
-        const image = newItem.image || '';
-        const qty = newItem.quantity && newItem.quantity > 0 ? Number(newItem.quantity) : 1;
+    }): { ok: boolean; reason?: string } {
+        const cleanName = String(newItem.name || '').trim();
+        if (!cleanName) {
+            return { ok: false, reason: 'Nama produk tidak valid.' };
+        }
 
-        const idx = current.findIndex((i) => i.name === newItem.name && i.variant === variant);
+        const numPrice = parsePrice(newItem.price);
+        if (numPrice <= 0) {
+            return { ok: false, reason: 'Harga produk tidak valid.' };
+        }
+
+        const rawQty = Number(newItem.quantity ?? 1);
+        const qty = Number.isFinite(rawQty) && rawQty > 0 ? Math.floor(rawQty) : 1;
+        if (qty > MAX_ITEM_QTY) {
+            return { ok: false, reason: `Jumlah maksimal per produk adalah ${MAX_ITEM_QTY} buket.` };
+        }
+
+        const current = loadCart();
+        const variant = String(newItem.variant || 'Standard').trim() || 'Standard';
+        const image = newItem.image || '';
+
+        const idx = current.findIndex((i) => i.name === cleanName && i.variant === variant);
         let updated: CartItem[];
         if (idx > -1) {
+            if (current[idx].quantity + qty > MAX_ITEM_QTY) {
+                return {
+                    ok: false,
+                    reason: `Stok/batas keranjang maksimal ${MAX_ITEM_QTY} buket untuk "${cleanName}".`,
+                };
+            }
             const newQty = current[idx].quantity + qty;
             updated = [...current];
             updated[idx] = {
                 ...current[idx],
-                price: numPrice > 0 ? numPrice : current[idx].price,
+                price: numPrice,
                 quantity: newQty,
                 qty: newQty,
-                selected: true,
+                selected: false,
             };
         } else {
             const item: CartItem = {
                 id: Date.now() + Math.floor(Math.random() * 1000),
-                name: newItem.name,
+                name: cleanName,
                 variant,
                 price: numPrice,
                 quantity: qty,
                 qty,
                 image,
-                selected: true,
+                selected: false,
             };
             updated = [item, ...current];
         }
         saveCart(updated);
+        return { ok: true };
     },
 
-    updateQuantity(id: number | string, delta: number) {
+    updateQuantity(id: number | string, delta: number): { ok: boolean; reason?: string } {
         const current = loadCart();
-        const updated = current.map((i) => {
-            if (i.id === id) {
-                const newQty = Math.max(1, i.quantity + delta);
-                return { ...i, quantity: newQty, qty: newQty };
-            }
-            return i;
-        });
+        const target = current.find((i) => String(i.id) === String(id));
+        if (!target) {
+            return { ok: false, reason: 'Produk tidak ditemukan di keranjang.' };
+        }
+
+        const nextQty = target.quantity + delta;
+        if (nextQty < 1) {
+            return { ok: false, reason: 'Jumlah minimal 1 buket. Gunakan ikon hapus untuk menghapus produk.' };
+        }
+        if (nextQty > MAX_ITEM_QTY) {
+            return { ok: false, reason: `Jumlah maksimal per produk adalah ${MAX_ITEM_QTY} buket.` };
+        }
+
+        const updated = current.map((i) =>
+            String(i.id) === String(id) ? { ...i, quantity: nextQty, qty: nextQty } : i
+        );
         saveCart(updated);
+        return { ok: true };
     },
 
     toggleSelect(id: number | string) {
         const current = loadCart();
-        const updated = current.map((i) => (i.id === id ? { ...i, selected: !i.selected } : i));
+        const updated = current.map((i) =>
+            String(i.id) === String(id) ? { ...i, selected: !i.selected } : i
+        );
         saveCart(updated);
     },
 
@@ -131,7 +175,7 @@ export const cartActions = {
 
     removeItem(id: number | string) {
         const current = loadCart();
-        const updated = current.filter((i) => i.id !== id);
+        const updated = current.filter((i) => String(i.id) !== String(id));
         saveCart(updated);
     },
 
@@ -147,7 +191,9 @@ export const cartActions = {
 };
 
 export function useCart() {
-    const [cartItems, setCartItems] = useState<CartItem[]>(() => loadCart());
+    const [cartItems, setCartItems] = useState<CartItem[]>(() =>
+        typeof window !== 'undefined' ? loadCart() : []
+    );
 
     useEffect(() => {
         setCartItems(loadCart());
@@ -164,6 +210,22 @@ export function useCart() {
     const totalBouquetsSelected = selectedItems.reduce((acc, item) => acc + item.quantity, 0);
     const totalPrice = selectedItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
 
+    const toggleSelectAll = useCallback(() => {
+        cartActions.toggleSelectAll(!isAllSelected);
+    }, [isAllSelected]);
+
+    const toggleSelectItem = useCallback((id: number | string) => {
+        cartActions.toggleSelect(id);
+    }, []);
+
+    const updateQuantity = useCallback((id: number | string, delta: number) => {
+        return cartActions.updateQuantity(id, delta);
+    }, []);
+
+    const removeItem = useCallback((id: number | string) => {
+        cartActions.removeItem(id);
+    }, []);
+
     return {
         cartItems,
         selectedItems,
@@ -171,10 +233,10 @@ export function useCart() {
         totalItemsSelected,
         totalBouquetsSelected,
         totalPrice,
-        toggleSelectAll: () => cartActions.toggleSelectAll(!isAllSelected),
-        toggleSelectItem: cartActions.toggleSelect,
-        updateQuantity: cartActions.updateQuantity,
-        removeItem: cartActions.removeItem,
+        toggleSelectAll,
+        toggleSelectItem,
+        updateQuantity,
+        removeItem,
         clearSelectedItems: cartActions.clearSelected,
         clearCart: cartActions.clearAll,
     };
@@ -191,17 +253,36 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
         quantity?: string;
     }>();
 
+    const [notifModal, setNotifModal] = useState<{
+        visible: boolean;
+        title: string;
+        message: string;
+    }>({
+        visible: false,
+        title: '',
+        message: '',
+    });
+
+    const [itemToDelete, setItemToDelete] = useState<CartItem | null>(null);
+
+    const openNotif = useCallback((title: string, message: string) => {
+        setNotifModal({ visible: true, title, message });
+    }, []);
+
     useEffect(() => {
         if (params.name) {
-            cartActions.addItem({
+            const res = cartActions.addItem({
                 name: params.name,
                 price: params.price || 0,
                 variant: params.variant || 'Standard',
                 image: params.imageUrl || params.image || '',
                 quantity: params.quantity ? parseInt(params.quantity, 10) : 1,
             });
+            if (!res.ok && res.reason) {
+                openNotif('Peringatan Produk', res.reason);
+            }
         }
-    }, [params.name, params.price, params.variant, params.quantity]);
+    }, [params.name, params.price, params.variant, params.imageUrl, params.image, params.quantity, openNotif]);
 
     useEffect(() => {
         if (typeof document !== 'undefined') {
@@ -229,11 +310,40 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
         removeItem
     } = useCart();
 
+    const handleQtyChange = (item: CartItem, delta: number) => {
+        const res = updateQuantity(item.id, delta);
+        if (!res.ok && res.reason) {
+            openNotif('Batas Jumlah', res.reason);
+        }
+    };
+
     const handleCheckout = () => {
-        if (selectedItems.length === 0) {
-            alert('Silakan pilih minimal 1 produk untuk checkout.');
+        if (cartItems.length === 0) {
+            openNotif('Keranjang Kosong', 'Tambahkan minimal 1 buket terlebih dahulu sebelum checkout.');
             return;
         }
+        if (selectedItems.length === 0) {
+            openNotif('Belum Ada Produk Dipilih', 'Centang minimal 1 produk untuk melanjutkan ke checkout.');
+            return;
+        }
+
+        const hasInvalidItem = selectedItems.some(
+            (item) =>
+                !item.name.trim() ||
+                !Number.isFinite(item.price) ||
+                item.price <= 0 ||
+                !Number.isFinite(item.quantity) ||
+                item.quantity < 1 ||
+                item.quantity > MAX_ITEM_QTY
+        );
+        if (hasInvalidItem || totalPrice <= 0) {
+            openNotif(
+                'Data Pesanan Tidak Valid',
+                'Periksa kembali harga atau jumlah produk yang dipilih sebelum checkout.'
+            );
+            return;
+        }
+
         if (onNavigateToCheckout) {
             onNavigateToCheckout();
         } else {
@@ -246,17 +356,22 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
     };
 
     const handleBack = () => {
-        try {
+    try {
+        if (typeof router.canGoBack === 'function' && router.canGoBack()) {
             router.back();
-        } catch {
-            try {
-                router.push('/');
-            } catch {
-                // fallback
-            }
+            return;
         }
-    };
-
+    } catch {
+        // lanjut ke fallback
+    }
+    try {
+        router.replace('/user/Katalog' as any);
+    } catch {
+        if (typeof window !== 'undefined') {
+            window.location.assign('/user');
+        }
+    }
+};
     return (
         <div style={{
             width: '100%',
@@ -267,7 +382,8 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
             backgroundColor: '#FFF8F0',
             fontFamily: "'Poppins', sans-serif",
             boxSizing: 'border-box',
-            overflow: 'hidden'
+            overflow: 'hidden',
+            position: 'relative'
         }}>
 
             {/* 1. Header (Top) */}
@@ -279,9 +395,11 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                 padding: '16px 16px 12px 16px',
                 borderBottom: '1px solid #EED7D8',
                 backgroundColor: '#FFF8F0',
-                flexShrink: 0
+                flexShrink: 0,
+                zIndex: 2
             }}>
                 <button
+                    type="button"
                     onClick={handleBack}
                     style={{
                         position: 'absolute',
@@ -319,45 +437,59 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                 </span>
             </div>
 
-            {/* 2. Select All Bar */}
-            <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '12px 20px',
-                fontSize: '13px',
-                flexShrink: 0
-            }}>
-                <div
-                    onClick={toggleSelectAll}
-                    style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', userSelect: 'none' }}
-                >
-                    <div style={{
-                        width: '20px',
-                        height: '20px',
-                        borderRadius: '6px',
-                        backgroundColor: isAllSelected ? '#A83F68' : '#FFFFFF',
-                        border: isAllSelected ? 'none' : '1.5px solid #E8A6BD',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                        transition: 'all 0.2s ease',
-                        boxSizing: 'border-box'
-                    }}>
-                        {isAllSelected && (
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFF8F0" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points="20 6 9 17 4 12"></polyline>
-                            </svg>
-                        )}
-                    </div>
-                    <span style={{ fontWeight: 500, color: '#A83F68', fontSize: '13px' }}>Pilih Semua</span>
+            {/* 2. Select All Bar (Hanya muncul saat keranjang tidak kosong) */}
+            {cartItems.length > 0 && (
+                <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '12px 20px',
+                    fontSize: '13px',
+                    flexShrink: 0,
+                    position: 'relative',
+                    zIndex: 2
+                }}>
+                    <button
+                        type="button"
+                        onClick={toggleSelectAll}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                            cursor: 'pointer',
+                            userSelect: 'none',
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            fontFamily: "'Poppins', sans-serif"
+                        }}
+                    >
+                        <span style={{
+                            width: '20px',
+                            height: '20px',
+                            borderRadius: '6px',
+                            backgroundColor: isAllSelected ? '#A83F68' : '#FBEAF0',
+                            border: isAllSelected ? 'none' : '1.5px solid #E8A6BD',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                            transition: 'all 0.2s ease',
+                            boxSizing: 'border-box'
+                        }}>
+                            {isAllSelected && (
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFF8F0" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+                                    <polyline points="20 6 9 17 4 12"></polyline>
+                                </svg>
+                            )}
+                        </span>
+                        <span style={{ fontWeight: 500, color: '#A83F68', fontSize: '13px' }}>Pilih Semua</span>
+                    </button>
+                    <span style={{ fontSize: '12px', color: '#A83F68', opacity: 0.85 }}>
+                        {totalItemsSelected} produk dipilih
+                    </span>
                 </div>
-                <span style={{ fontSize: '12px', color: '#A83F68', opacity: 0.85 }}>
-                    {totalItemsSelected} produk dipilih
-                </span>
-            </div>
+            )}
 
             {/* 3. Scrollable Content (Daftar Produk) */}
             <div style={{
@@ -366,14 +498,16 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                 padding: '4px 16px 16px 16px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '12px'
+                gap: '12px',
+                position: 'relative',
+                zIndex: 1
             }}>
                 {cartItems.length === 0 ? (
                     <div style={{
                         padding: '40px 20px',
                         textAlign: 'center',
                         color: '#A83F68',
-                        backgroundColor: '#FFFFFF',
+                        backgroundColor: '#FBEAF0',
                         borderRadius: '20px',
                         border: '1px solid #E8A6BD',
                         marginTop: '20px'
@@ -382,6 +516,7 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                         <p style={{ fontWeight: 600, fontSize: '15px', margin: 0 }}>Keranjang Anda kosong</p>
                         <p style={{ fontSize: '12px', opacity: 0.8, marginTop: '4px' }}>Yuk pilih buket bunga cantik untuk melengkapi harimu!</p>
                         <button
+                            type="button"
                             onClick={() => router.push('./Katalog')}
                             style={{
                                 marginTop: '14px',
@@ -413,19 +548,22 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                             boxSizing: 'border-box'
                         }}>
                             {/* Checkbox */}
-                            <div
+                            <button
+                                type="button"
+                                aria-label={`Pilih ${item.name}`}
                                 onClick={() => toggleSelectItem(item.id)}
                                 style={{
-                                    width: '20px',
-                                    height: '20px',
+                                    width: '22px',
+                                    height: '22px',
                                     borderRadius: '6px',
-                                    backgroundColor: item.selected ? '#A83F68' : '#FFFFFF',
+                                    backgroundColor: item.selected ? '#A83F68' : '#FBEAF0',
                                     border: item.selected ? 'none' : '1.5px solid #E8A6BD',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     cursor: 'pointer',
                                     flexShrink: 0,
+                                    padding: 0,
                                     transition: 'all 0.2s ease',
                                     boxSizing: 'border-box'
                                 }}
@@ -435,7 +573,7 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                                         <polyline points="20 6 9 17 4 12"></polyline>
                                     </svg>
                                 )}
-                            </div>
+                            </button>
 
                             {/* Product Thumbnail */}
                             {item.image ? (
@@ -498,7 +636,8 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                                         backgroundColor: '#FFFFFF'
                                     }}>
                                         <button
-                                            onClick={() => updateQuantity(item.id, -1)}
+                                            type="button"
+                                            onClick={() => handleQtyChange(item, -1)}
                                             style={{
                                                 width: '26px',
                                                 height: '100%',
@@ -526,7 +665,8 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                                             {item.quantity}
                                         </span>
                                         <button
-                                            onClick={() => updateQuantity(item.id, 1)}
+                                            type="button"
+                                            onClick={() => handleQtyChange(item, 1)}
                                             style={{
                                                 width: '26px',
                                                 height: '100%',
@@ -546,7 +686,8 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                                     </div>
 
                                     <button
-                                        onClick={() => removeItem(item.id)}
+                                        type="button"
+                                        onClick={() => setItemToDelete(item)}
                                         title="Hapus produk"
                                         style={{
                                             border: 'none',
@@ -585,7 +726,8 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 boxSizing: 'border-box',
-                flexShrink: 0
+                flexShrink: 0,
+                zIndex: 2
             }}>
                 <div>
                     <span style={{ fontSize: '11px', color: '#A83F68', display: 'block', opacity: 0.85 }}>
@@ -600,6 +742,7 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                 </div>
 
                 <button
+                    type="button"
                     onClick={handleCheckout}
                     disabled={selectedItems.length === 0}
                     style={{
@@ -621,6 +764,169 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                     Checkout <span style={{ fontSize: '16px' }}>&rarr;</span>
                 </button>
             </div>
+
+            {/* Modal Notifikasi Validasi & Berhasil di Dalam Aplikasi */}
+            {notifModal.visible && (
+                <Modal
+                    visible
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setNotifModal((prev) => ({ ...prev, visible: false }))}
+                >
+                    <div style={{
+                        flex: 1,
+                        width: '100%',
+                        height: '100%',
+                        backgroundColor: 'rgba(0, 0, 0, 0.45)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '24px',
+                        boxSizing: 'border-box',
+                        fontFamily: "'Poppins', sans-serif"
+                    }}>
+                        <div style={{
+                            width: '100%',
+                            maxWidth: '320px',
+                            backgroundColor: '#FFF8F0',
+                            borderRadius: '20px',
+                            padding: '20px',
+                            border: '1px solid #E8A6BD',
+                            textAlign: 'center',
+                            boxSizing: 'border-box'
+                        }}>
+                            <h3 style={{
+                                fontSize: '16px',
+                                fontWeight: 700,
+                                color: '#A83F68',
+                                margin: '0 0 6px 0'
+                            }}>
+                                {notifModal.title}
+                            </h3>
+                            <p style={{
+                                fontSize: '12px',
+                                color: '#49343C',
+                                lineHeight: 1.5,
+                                margin: '0 0 18px 0'
+                            }}>
+                                {notifModal.message}
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => setNotifModal((prev) => ({ ...prev, visible: false }))}
+                                style={{
+                                    width: '100%',
+                                    backgroundColor: '#A83F68',
+                                    color: '#FFF8F0',
+                                    border: 'none',
+                                    padding: '10px',
+                                    borderRadius: '12px',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    fontFamily: "'Poppins', sans-serif"
+                                }}
+                            >
+                                OK
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
+            )}
+
+            {/* Modal Konfirmasi Hapus Item di Dalam Aplikasi */}
+            {itemToDelete !== null && (
+                <Modal
+                    visible
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setItemToDelete(null)}
+                >
+                    <div style={{
+                        flex: 1,
+                        width: '100%',
+                        height: '100%',
+                        backgroundColor: 'rgba(0, 0, 0, 0.45)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '24px',
+                        boxSizing: 'border-box',
+                        fontFamily: "'Poppins', sans-serif"
+                    }}>
+                        <div style={{
+                            width: '100%',
+                            maxWidth: '320px',
+                            backgroundColor: '#FFF8F0',
+                            borderRadius: '20px',
+                            padding: '20px',
+                            border: '1px solid #E8A6BD',
+                            textAlign: 'center',
+                            boxSizing: 'border-box'
+                        }}>
+                            <h3 style={{
+                                fontSize: '16px',
+                                fontWeight: 700,
+                                color: '#A83F68',
+                                margin: '0 0 6px 0'
+                            }}>
+                                Hapus dari Keranjang
+                            </h3>
+                            <p style={{
+                                fontSize: '12px',
+                                color: '#49343C',
+                                lineHeight: 1.5,
+                                margin: '0 0 18px 0'
+                            }}>
+                                Yakin ingin menghapus &ldquo;{itemToDelete.name}&rdquo; dari keranjang?
+                            </p>
+                            <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setItemToDelete(null)}
+                                    style={{
+                                        flex: 1,
+                                        backgroundColor: 'transparent',
+                                        color: '#A83F68',
+                                        border: '1px solid #E8A6BD',
+                                        padding: '10px',
+                                        borderRadius: '12px',
+                                        fontSize: '12px',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        fontFamily: "'Poppins', sans-serif"
+                                    }}
+                                >
+                                    Batal
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const removedName = itemToDelete.name;
+                                        removeItem(itemToDelete.id);
+                                        setItemToDelete(null);
+                                        openNotif('Berhasil', `"${removedName}" berhasil dihapus dari keranjang.`);
+                                    }}
+                                    style={{
+                                        flex: 1,
+                                        backgroundColor: '#A83F68',
+                                        color: '#FFF8F0',
+                                        border: 'none',
+                                        padding: '10px',
+                                        borderRadius: '12px',
+                                        fontSize: '12px',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        fontFamily: "'Poppins', sans-serif"
+                                    }}
+                                >
+                                    Hapus
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </Modal>
+            )}
 
         </div>
     );

@@ -7,8 +7,6 @@ import {
   TouchableOpacity,
   SafeAreaView,
   ActivityIndicator,
-  Alert,
-  Platform,
   Modal,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -33,9 +31,13 @@ export default function ProfilAdminScreen() {
   const [adminEmail, setAdminEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  
-  // State tambahan khusus untuk mengontrol visibilitas Modal desain konfirmasi logout
+
+  // State untuk Modal konfirmasi logout & notifikasi error di dalam aplikasi
   const [isLogoutModalVisible, setIsLogoutModalVisible] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutErrorMessage, setLogoutErrorMessage] = useState<string | null>(
+    null
+  );
 
   const loadAdminProfile = useCallback(async () => {
     setLoading(true);
@@ -107,36 +109,27 @@ export default function ProfilAdminScreen() {
     loadAdminProfile();
   }, [loadAdminProfile]);
 
-  const handleLogout = async () => {
-    const confirmLogout = async () => {
-      try {
-        const { error } = await supabase.auth.signOut();
+  const handleLogout = () => {
+    setIsLogoutModalVisible(true);
+  };
 
-        if (error) throw error;
+  const confirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
 
-        setIsLoggedIn(false);
-        router.replace('/login' as any);
-      } catch (error: any) {
-        const message =
-          error?.message ?? 'Terjadi kesalahan saat keluar dari akun.';
+      if (error) throw error;
 
-        if (Platform.OS === 'web') {
-          window.alert('Gagal Logout\n\n' + message);
-        } else {
-          Alert.alert('Gagal Logout', message);
-        }
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      const confirmed = window.confirm(
-        'Apakah kamu yakin ingin keluar dari akun admin?'
+      setIsLogoutModalVisible(false);
+      setIsLoggedIn(false);
+      router.replace('/login' as any);
+    } catch (error: any) {
+      setIsLogoutModalVisible(false);
+      setLogoutErrorMessage(
+        error?.message ?? 'Terjadi kesalahan saat keluar dari akun.'
       );
-
-      if (confirmed) await confirmLogout();
-    } else {
-      // Menampilkan Modal Kustom UI yang selaras dengan tema aplikasi
-      setIsLogoutModalVisible(true);
+    } finally {
+      setLoggingOut(false);
     }
   };
 
@@ -312,7 +305,11 @@ export default function ProfilAdminScreen() {
         visible={isLogoutModalVisible}
         transparent={true}
         animationType="fade"
-        onRequestClose={() => setIsLogoutModalVisible(false)}
+        onRequestClose={() => {
+          if (!loggingOut) {
+            setIsLogoutModalVisible(false);
+          }
+        }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -327,30 +324,56 @@ export default function ProfilAdminScreen() {
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={styles.cancelModalButton}
+                disabled={loggingOut}
                 onPress={() => setIsLogoutModalVisible(false)}
               >
                 <Text style={styles.cancelModalText}>Batal</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.confirmModalButton}
-                onPress={async () => {
-                  setIsLogoutModalVisible(false);
-                  try {
-                    const { error } = await supabase.auth.signOut();
-                    if (error) throw error;
-                    setIsLoggedIn(false);
-                    router.replace('/login' as any);
-                  } catch (error: any) {
-                    const message =
-                      error?.message ?? 'Terjadi kesalahan saat keluar dari akun.';
-                    Alert.alert('Gagal Logout', message);
-                  }
-                }}
+                style={[
+                  styles.confirmModalButton,
+                  loggingOut && { opacity: 0.7 },
+                ]}
+                disabled={loggingOut}
+                onPress={() => void confirmLogout()}
               >
-                <Text style={styles.confirmModalText}>Keluar</Text>
+                {loggingOut ? (
+                  <ActivityIndicator size="small" color={COLORS.white} />
+                ) : (
+                  <Text style={styles.confirmModalText}>Keluar</Text>
+                )}
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Notifikasi Gagal Logout di Dalam Aplikasi */}
+      <Modal
+        visible={logoutErrorMessage !== null}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setLogoutErrorMessage(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconContainer}>
+              <Ionicons
+                name="alert-circle-outline"
+                size={28}
+                color={COLORS.primary}
+              />
+            </View>
+            <Text style={styles.modalTitle}>Gagal Logout</Text>
+            <Text style={styles.modalSubtitle}>{logoutErrorMessage}</Text>
+
+            <TouchableOpacity
+              style={styles.singleModalButton}
+              onPress={() => setLogoutErrorMessage(null)}
+            >
+              <Text style={styles.confirmModalText}>OK</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -512,7 +535,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.primary,
   },
-  // Style tambahan untuk Modal Konfirmasi Logout yang estetik
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(73, 52, 60, 0.5)',
@@ -579,6 +601,14 @@ const styles = StyleSheet.create({
   },
   confirmModalButton: {
     flex: 1,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  singleModalButton: {
+    width: '100%',
     height: 46,
     borderRadius: 12,
     backgroundColor: COLORS.primary,

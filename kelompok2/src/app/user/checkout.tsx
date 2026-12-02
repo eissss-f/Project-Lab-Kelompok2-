@@ -1340,7 +1340,7 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                                 onClick={() => {
                                     setShowSuccessModal(false);
                                     try {
-                                        router.push('/user/pesanan' as any);
+                                        router.replace('/user/pesanan' as any);
                                     } catch {
                                         // fallback
                                     }
@@ -1364,7 +1364,7 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                                 onClick={() => {
                                     setShowSuccessModal(false);
                                     try {
-                                        router.push('/user/landingpage' as any);
+                                        router.replace('/user/Katalog' as any);
                                     } catch {
                                         // fallback
                                     }

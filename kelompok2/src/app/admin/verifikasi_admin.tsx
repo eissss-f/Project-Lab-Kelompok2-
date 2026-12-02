@@ -9,9 +9,9 @@ import {
   Image,
   SafeAreaView,
   ActivityIndicator,
-  Alert,
   TextInput,
   Linking,
+  Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from 'expo-router';
@@ -46,9 +46,23 @@ export default function VerifikasiPembayaranScreen() {
   const router = useRouter();
   const [pendingPayments, setPendingPayments] = useState<VerificationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [submittingId, setSubmittingId] = useState<string | number | null>(null);
 
   const [selectedStatus, setSelectedStatus] = useState<{ [key: string]: "Valid" | "Diperbaiki" | "Ditolak" }>({});
   const [actionNotes, setActionNotes] = useState<{ [key: string]: string }>({});
+  const [notifModal, setNotifModal] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+  }>({
+    visible: false,
+    title: "",
+    message: "",
+  });
+
+  const showNotif = useCallback((title: string, message: string) => {
+    setNotifModal({ visible: true, title, message });
+  }, []);
 
 const fetchPendingVerifications = useCallback(async () => {
   try {
@@ -123,14 +137,14 @@ const fetchPendingVerifications = useCallback(async () => {
   } catch (error: any) {
     console.error("Gagal memuat data verifikasi:", error);
 
-    Alert.alert(
+    showNotif(
       "Gagal",
       error?.message || "Terjadi kesalahan saat memuat data verifikasi."
     );
   } finally {
     setLoading(false);
   }
-}, []);
+}, [showNotif]);
 
   useEffect(() => {
     fetchPendingVerifications();
@@ -155,13 +169,14 @@ const handleSubmitAction = async (item: VerificationItem) => {
     (currentStatus === "Ditolak" || currentStatus === "Diperbaiki") &&
     !currentNote.trim()
   ) {
-    Alert.alert(
+    showNotif(
       "Perhatian",
       `Harap masukkan alasan ${currentStatus.toLowerCase()} pesanan.`
     );
     return;
   }
 
+  setSubmittingId(item.id);
   try {
     let dbStatus = "diproses";
 
@@ -187,17 +202,6 @@ const handleSubmitAction = async (item: VerificationItem) => {
 
     if (error) throw error;
 
-    Alert.alert(
-      "Berhasil",
-      `Verifikasi berhasil disimpan. Status pesanan: ${
-        dbStatus === "diproses"
-          ? "Sedang Diproses"
-          : dbStatus === "menunggu_pembayaran"
-          ? "Menunggu Pembayaran"
-          : "Dibatalkan"
-      }`
-    );
-
     setPendingPayments((prev) =>
       prev.filter((p) => p.id !== item.id)
     );
@@ -213,13 +217,26 @@ const handleSubmitAction = async (item: VerificationItem) => {
       delete updated[item.id];
       return updated;
     });
+
+    showNotif(
+      "Berhasil",
+      `Verifikasi berhasil disimpan. Status pesanan: ${
+        dbStatus === "diproses"
+          ? "Sedang Diproses"
+          : dbStatus === "menunggu_pembayaran"
+          ? "Menunggu Pembayaran"
+          : "Dibatalkan"
+      }`
+    );
   } catch (error: any) {
     console.error("Gagal menyimpan verifikasi:", error);
 
-    Alert.alert(
+    showNotif(
       "Gagal",
       error?.message || "Terjadi kesalahan saat menyimpan verifikasi."
     );
+  } finally {
+    setSubmittingId(null);
   }
 };
 
@@ -261,6 +278,7 @@ const handleSubmitAction = async (item: VerificationItem) => {
             <View style={styles.verificationList}>
               {pendingPayments.map((item) => {
                 const activeStatus = selectedStatus[item.id] || "Valid";
+                const isSubmitting = submittingId === item.id;
                 return (
                   <View key={String(item.id)} style={styles.verificationCard}>
                     <View style={styles.cardHeader}>
@@ -321,8 +339,16 @@ const handleSubmitAction = async (item: VerificationItem) => {
                     )}
 
                     {/* TOMBOL AKSI UTAMA */}
-                    <TouchableOpacity style={styles.submitActionBtn} onPress={() => handleSubmitAction(item)}>
-                      <Text style={styles.submitActionText}>Simpan & Proses Keputusan</Text>
+                    <TouchableOpacity
+                      style={[styles.submitActionBtn, isSubmitting && { opacity: 0.7 }]}
+                      disabled={isSubmitting}
+                      onPress={() => handleSubmitAction(item)}
+                    >
+                      {isSubmitting ? (
+                        <ActivityIndicator size="small" color={COLORS.white} />
+                      ) : (
+                        <Text style={styles.submitActionText}>Simpan & Proses Keputusan</Text>
+                      )}
                     </TouchableOpacity>
                   </View>
                 );
@@ -331,6 +357,31 @@ const handleSubmitAction = async (item: VerificationItem) => {
           )}
         </View>
       </ScrollView>
+
+      {/* Modal Notifikasi Validasi & Berhasil di Dalam Aplikasi */}
+      <Modal
+        visible={notifModal.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() =>
+          setNotifModal((prev) => ({ ...prev, visible: false }))
+        }
+      >
+        <View style={styles.notifOverlay}>
+          <View style={styles.notifCard}>
+            <Text style={styles.notifTitle}>{notifModal.title}</Text>
+            <Text style={styles.notifMessage}>{notifModal.message}</Text>
+            <TouchableOpacity
+              style={styles.notifSingleBtn}
+              onPress={() =>
+                setNotifModal((prev) => ({ ...prev, visible: false }))
+              }
+            >
+              <Text style={styles.notifPrimaryText}>OK</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -524,7 +575,7 @@ const styles = StyleSheet.create({
   },
   submitActionBtn: {
     height: 44,
-    backgroundColor: COLORS.accentPink,
+    backgroundColor: COLORS.primary,
     borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
@@ -535,5 +586,51 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     fontSize: 12,
     color: COLORS.white,
+  },
+  notifOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 24,
+  },
+  notifCard: {
+    width: "100%",
+    maxWidth: 320,
+    backgroundColor: COLORS.bgApp,
+    borderRadius: 20,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: COLORS.accentPink,
+    alignItems: "center",
+  },
+  notifTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.primary,
+    marginBottom: 6,
+    textAlign: "center",
+    fontFamily: "Poppins",
+  },
+  notifMessage: {
+    fontSize: 12,
+    color: COLORS.primary,
+    textAlign: "center",
+    lineHeight: 18,
+    marginBottom: 18,
+    fontFamily: "Poppins",
+  },
+  notifSingleBtn: {
+    width: "100%",
+    backgroundColor: COLORS.primary,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  notifPrimaryText: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: "600",
+    fontFamily: "Poppins",
   },
 });

@@ -97,6 +97,7 @@ const fetchDashboardData = useCallback(async () => {
       menunggu_pembayaran: "Menunggu Pembayaran",
       menunggu_verifikasi: "Menunggu Verifikasi",
       diproses: "Sedang Diproses",
+      siap_diambil: "Siap Diambil",
       dikirim: "Dikirim",
       selesai: "Selesai",
       dibatalkan: "Dibatalkan",
@@ -107,7 +108,12 @@ const fetchDashboardData = useCallback(async () => {
       const firstProduct = item.order_items?.[0];
 
       const statusLabel =
-        statusMap[item.status] || item.status || "Belum diketahui";
+        statusMap[item.status] ||
+        (item.status
+          ? item.status
+              .replace(/_/g, " ")
+              .replace(/\b\w/g, (c: string) => c.toUpperCase())
+          : "Belum diketahui");
 
       const isCompleted = item.status === "selesai";
 

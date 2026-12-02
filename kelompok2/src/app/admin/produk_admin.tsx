@@ -1,5 +1,5 @@
 import '@/global.css';
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -11,8 +11,6 @@ import {
   Modal,
   TextInput,
   ActivityIndicator,
-  Alert,
-  Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -34,6 +32,7 @@ const COLORS = {
   muted: "#806A72",
   pink: "#E8A6BD",
   bg: "#FFF8F0",
+  error: "#DC2626",
 };
 
 const VARIANTS = ["S", "M", "XL"] as const;
@@ -73,21 +72,29 @@ const DEFAULT_PHOTO =
 
 const PRODUCT_TABLE = "products";
 const VARIANT_TABLE = "product_variants";
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-const showMessage = (title: string, message: string) => {
-  if (Platform.OS === "web") {
-    window.alert(`${title}\n\n${message}`);
-  } else {
-    Alert.alert(title, message);
-  }
+const formatRibuan = (value: string) => {
+  const digits = value.replace(/\D/g, "");
+  if (!digits) return "";
+  const normalized = digits.replace(/^0+(?=\d)/, "");
+  return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 };
 
-const rupiah = (value: number | string) =>
-  "Rp" + Number(value || 0).toLocaleString("id-ID");
+const parseRibuan = (value: string) => {
+  const digits = value.replace(/\./g, "").trim();
+  return digits === "" ? NaN : Number(digits);
+};
+
+const rupiah = (value: number | string) => {
+  const numeric =
+    typeof value === "string" ? parseRibuan(value) : Number(value || 0);
+  return "Rp" + (Number.isFinite(numeric) ? numeric : 0).toLocaleString("id-ID");
+};
 
 const emptyProduct = () => ({
   title: "",
-  category: CATEGORIES[1],
+  category: "",
   photo: DEFAULT_PHOTO,
   description: "",
   sizes: {
@@ -99,6 +106,7 @@ const emptyProduct = () => ({
 
 export default function KelolaProdukScreen() {
   const router = useRouter();
+  const modalScrollRef = useRef<ScrollView>(null);
 
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,9 +114,30 @@ export default function KelolaProdukScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const [notifModal, setNotifModal] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+  }>({
+    visible: false,
+    title: "",
+    message: "",
+  });
+  const [deleteConfirmProduct, setDeleteConfirmProduct] =
+    useState<ProductItem | null>(null);
+
+  const showMessage = useCallback((title: string, message: string) => {
+    setNotifModal({
+      visible: true,
+      title,
+      message,
+    });
+  }, []);
 
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(CATEGORIES[1]);
+  const [category, setCategory] = useState("");
   const [photo, setPhoto] = useState(DEFAULT_PHOTO);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [description, setDescription] = useState("");
@@ -133,13 +162,11 @@ export default function KelolaProdukScreen() {
 
       if (ids.length > 0) {
         const { data: variants, error: variantError } = await supabase
-        .from("product_variants")
-        .select("product_id, size_name, price, stock")
-        .in("product_id", ids);
+          .from("product_variants")
+          .select("product_id, size_name, price, stock")
+          .in("product_id", ids);
 
         if (variantError) throw variantError;
-        console.log("ID produk:", ids);
-        console.log("Data varian:", variants);
         variantRows = variants ?? [];
       }
 
@@ -179,21 +206,35 @@ export default function KelolaProdukScreen() {
 
       setProducts(result);
     } catch (error: any) {
-      Alert.alert(
+      showMessage(
         "Gagal Memuat Produk",
         error?.message ?? "Periksa koneksi Supabase dan nama tabel."
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showMessage]);
 
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
 
+  const mapInitialSizeDetail = (detail: SizeDetail): SizeDetail => {
+    const numPrice = Number(detail.price || 0);
+    const numStock = Number(detail.stock || 0);
+    if (numPrice === 0 && numStock === 0) {
+      return { price: "", stock: "" };
+    }
+    return {
+      price: formatRibuan(detail.price),
+      stock: formatRibuan(detail.stock),
+    };
+  };
+
   const openModal = (product?: ProductItem) => {
     setDropdownOpen(false);
+    setFieldErrors({});
+    setPhotoBase64(null);
 
     if (product) {
       setEditingId(product.id);
@@ -202,9 +243,9 @@ export default function KelolaProdukScreen() {
       setPhoto(product.photo);
       setDescription(product.description);
       setSizes({
-        S: { ...product.sizes.S },
-        M: { ...product.sizes.M },
-        XL: { ...product.sizes.XL },
+        S: mapInitialSizeDetail(product.sizes.S),
+        M: mapInitialSizeDetail(product.sizes.M),
+        XL: mapInitialSizeDetail(product.sizes.XL),
       });
     } else {
       setEditingId(null);
@@ -225,28 +266,59 @@ export default function KelolaProdukScreen() {
         await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
-        Alert.alert(
+        showMessage(
           "Izin Dibutuhkan",
           "Izinkan akses galeri untuk memilih foto."
         );
         return;
       }
 
-const result = await ImagePicker.launchImageLibraryAsync({
-  mediaTypes: ["images"],
-  allowsEditing: true,
-  aspect: [1, 1],
-  quality: 0.8,
-  base64: true,
-});
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+        base64: true,
+      });
 
       if (!result.canceled && result.assets[0]?.uri) {
-  setPhoto(result.assets[0].uri);
-  setPhotoBase64(result.assets[0].base64 ?? null);
-}
+        const asset = result.assets[0];
+        const estimatedBytes = asset.fileSize
+          ? asset.fileSize
+          : asset.base64
+          ? Math.ceil((asset.base64.length * 3) / 4)
+          : 0;
+
+        if (estimatedBytes > MAX_IMAGE_BYTES) {
+          showMessage(
+            "Foto Terlalu Besar",
+            "Ukuran foto maksimal 5 MB. Silakan pilih foto lain."
+          );
+          return;
+        }
+
+        setPhoto(asset.uri);
+        setPhotoBase64(asset.base64 ?? null);
+      }
     } catch (error: any) {
-      Alert.alert("Gagal Memilih Foto", error?.message);
+      showMessage(
+        "Gagal Memilih Foto",
+        error?.message ?? "Terjadi kesalahan saat memilih foto."
+      );
     }
+  };
+
+  const activeVariant = VARIANTS.find(
+    (s) => sizes[s].price.trim() !== "" || sizes[s].stock.trim() !== ""
+  );
+
+  const isVariantDisabled = (sizeName: SizeName) => {
+    const isCurrentEmpty =
+      sizes[sizeName].price.trim() === "" &&
+      sizes[sizeName].stock.trim() === "";
+    return Boolean(
+      activeVariant && activeVariant !== sizeName && isCurrentEmpty
+    );
   };
 
   const updateSize = (
@@ -254,115 +326,196 @@ const result = await ImagePicker.launchImageLibraryAsync({
     field: keyof SizeDetail,
     value: string
   ) => {
+    if (isVariantDisabled(sizeName)) return;
+
+    const formattedValue = formatRibuan(value);
+
     setSizes((previous) => ({
       ...previous,
       [sizeName]: {
         ...previous[sizeName],
-        [field]: value,
+        [field]: formattedValue,
       },
     }));
+
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next[`${sizeName}_${field}`];
+
+      if (next.variantsGeneral) {
+        delete next.variantsGeneral;
+        for (const v of VARIANTS) {
+          if (v !== sizeName) {
+            delete next[`${v}_price`];
+            delete next[`${v}_stock`];
+          }
+        }
+        const otherField = field === "price" ? "stock" : "price";
+        if (!sizes[sizeName][otherField].trim()) {
+          next[`${sizeName}_${otherField}`] =
+            otherField === "price"
+              ? `Harga ukuran ${sizeName} wajib diisi.`
+              : `Stok ukuran ${sizeName} wajib diisi.`;
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const validateForm = (): {
+    isValid: boolean;
+    errors: Record<string, string>;
+    messages: string[];
+  } => {
+    const errors: Record<string, string> = {};
+    const messages: string[] = [];
+
+    const trimmedTitle = title.trim();
+    const normalizedTitle = trimmedTitle.replace(/\s+/g, " ").toLowerCase();
+
+    // 1. Validasi Nama Buket
+    if (!trimmedTitle) {
+      errors.title = "Nama buket wajib diisi.";
+      messages.push("Nama buket wajib diisi.");
+    } else if (trimmedTitle.length < 3) {
+      errors.title = "Nama buket minimal 3 karakter.";
+      messages.push("Nama buket minimal 3 karakter.");
+    } else if (trimmedTitle.length > 100) {
+      errors.title = "Nama buket maksimal 100 karakter.";
+      messages.push("Nama buket maksimal 100 karakter.");
+    } else if (!/[a-zA-Z\u00C0-\u024F]/.test(trimmedTitle)) {
+      errors.title = "Nama buket harus mengandung huruf.";
+      messages.push("Nama buket harus mengandung huruf.");
+    } else {
+      const isDuplicate = products.some(
+        (item) =>
+          item.id !== editingId &&
+          item.title.trim().replace(/\s+/g, " ").toLowerCase() ===
+            normalizedTitle
+      );
+      if (isDuplicate) {
+        errors.title = "Nama buket sudah digunakan.";
+        messages.push("Nama buket sudah digunakan. Gunakan nama lain.");
+      }
+    }
+
+    // 2. Validasi Kategori
+    if (!category || !CATEGORIES.includes(category)) {
+      errors.category = "Kategori buket wajib dipilih.";
+      messages.push("Kategori buket wajib dipilih.");
+    }
+
+    // 3. Validasi Deskripsi (Opsional, batas maksimal 500 karakter)
+    if (description.trim().length > 500) {
+      errors.description = "Deskripsi maksimal 500 karakter.";
+      messages.push("Deskripsi maksimal 500 karakter.");
+    }
+
+    // 4. Validasi Varian (S, M, XL)
+    const filledVariants = VARIANTS.filter(
+      (s) => sizes[s].price.trim() !== "" || sizes[s].stock.trim() !== ""
+    );
+
+    if (filledVariants.length === 0) {
+      errors.variantsGeneral =
+        "Isi harga dan stok minimal satu ukuran buket (S, M, atau XL).";
+      for (const s of VARIANTS) {
+        errors[`${s}_price`] = "Wajib diisi minimal 1 ukuran";
+        errors[`${s}_stock`] = "Wajib diisi minimal 1 ukuran";
+      }
+      messages.push(
+        "Isi harga dan stok minimal satu ukuran buket (S, M, atau XL)."
+      );
+    } else {
+      for (const s of filledVariants) {
+        const priceVal = sizes[s].price.trim();
+        const stockVal = sizes[s].stock.trim();
+        const rawPrice = priceVal.replace(/\./g, "");
+        const rawStock = stockVal.replace(/\./g, "");
+
+        // Validasi Harga pada ukuran s
+        if (rawPrice === "") {
+          errors[`${s}_price`] = `Harga ukuran ${s} wajib diisi.`;
+          messages.push(`Harga ukuran ${s} wajib diisi.`);
+        } else if (!/^\d+$/.test(rawPrice)) {
+          errors[`${s}_price`] = `Harga ukuran ${s} harus berupa angka bulat.`;
+          messages.push(`Harga ukuran ${s} harus berupa angka bulat.`);
+        } else if (Number(rawPrice) <= 0) {
+          errors[`${s}_price`] = `Harga ukuran ${s} harus lebih dari Rp0.`;
+          messages.push(`Harga ukuran ${s} harus lebih dari Rp0.`);
+        } else if (Number(rawPrice) > 1000000000) {
+          errors[`${s}_price`] = `Harga ukuran ${s} maksimal Rp1.000.000.000.`;
+          messages.push(`Harga ukuran ${s} maksimal Rp1.000.000.000.`);
+        }
+
+        // Validasi Stok pada ukuran s
+        if (rawStock === "") {
+          errors[`${s}_stock`] = `Stok ukuran ${s} wajib diisi.`;
+          messages.push(`Stok ukuran ${s} wajib diisi.`);
+        } else if (!/^\d+$/.test(rawStock)) {
+          errors[`${s}_stock`] = `Stok ukuran ${s} harus berupa angka bulat.`;
+          messages.push(`Stok ukuran ${s} harus berupa angka bulat.`);
+        } else if (Number(rawStock) < 0) {
+          errors[`${s}_stock`] = `Stok ukuran ${s} tidak boleh negatif.`;
+          messages.push(`Stok ukuran ${s} tidak boleh negatif.`);
+        } else if (Number(rawStock) > 100000) {
+          errors[`${s}_stock`] = `Stok ukuran ${s} maksimal 100.000.`;
+          messages.push(`Stok ukuran ${s} maksimal 100.000.`);
+        }
+      }
+    }
+
+    return {
+      isValid: Object.keys(errors).length === 0,
+      errors,
+      messages,
+    };
   };
 
   const saveProduct = async () => {
-    if (!title.trim()) {
-      showMessage("Peringatan", "Nama buket wajib diisi.");
+    const { isValid, errors, messages } = validateForm();
+    setFieldErrors(errors);
+
+    if (!isValid) {
+      modalScrollRef.current?.scrollTo({ y: 0, animated: true });
+      const formattedMessage =
+        messages.length === 1
+          ? messages[0]
+          : "Periksa kembali kolom bertanda merah:\n• " + messages.join("\n• ");
+      showMessage("Peringatan", formattedMessage);
       return;
-    }
-
-    if (!category) {
-      showMessage("Peringatan", "Pilih kategori buket.");
-      return;
-    }
-
-    for (const sizeName of VARIANTS) {
-      const variant = sizes[sizeName];
-
-      if (
-        variant.price.trim() !== "" &&
-        (!Number.isFinite(Number(variant.price)) ||
-          Number(variant.price) < 0)
-      ) {
-        showMessage(
-          "Peringatan",
-          `Harga ukuran ${sizeName} tidak valid.`
-        );
-        return;
-      }
-
-      if (
-        variant.stock.trim() !== "" &&
-        (!Number.isInteger(Number(variant.stock)) ||
-          Number(variant.stock) < 0)
-      ) {
-        showMessage(
-          "Peringatan",
-          `Stok ukuran ${sizeName} tidak valid.`
-        );
-        return;
-      }
     }
 
     const validVariants = VARIANTS.filter(
-      (s) =>
-        sizes[s].price.trim() !== "" ||
-        sizes[s].stock.trim() !== ""
+      (s) => sizes[s].price.trim() !== "" && sizes[s].stock.trim() !== ""
     );
 
-    if (validVariants.length === 0) {
-      showMessage(
-        "Peringatan",
-        "Isi harga dan stok minimal satu ukuran buket."
-      );
-      return;
-    }
-
-    for (const s of validVariants) {
-      if (
-        sizes[s].price.trim() === "" ||
-        sizes[s].stock.trim() === ""
-      ) {
-        showMessage(
-          "Peringatan",
-          `Isi harga dan stok ukuran ${s}, atau kosongkan keduanya.`
-        );
-        return;
-      }
-    }
-
     const totalStock = validVariants.reduce(
-      (sum, s) => sum + Number(sizes[s].stock || 0),
+      (sum, s) => sum + (parseRibuan(sizes[s].stock) || 0),
       0
     );
 
-    const prices = validVariants.map(
-      (s) => Number(sizes[s].price)
-    );
-
+    const prices = validVariants.map((s) => parseRibuan(sizes[s].price));
     const basePrice = Math.min(...prices);
 
-    
     setSaving(true);
 
     try {
-      // TAMBAHAN: upload foto lokal ke Supabase Storage
       let photoUrl = photo;
 
-if (photoBase64) {
-  photoUrl = await uploadProductPhoto(photoBase64);
-}
+      if (photoBase64) {
+        photoUrl = await uploadProductPhoto(photoBase64);
+      }
 
-      // Data produk tetap seperti sebelumnya
       const productPayload = {
-        title: title.trim(),
+        title: title.trim().replace(/\s+/g, " "),
         category,
-        photo: photoUrl, // menggunakan URL hasil upload
+        photo: photoUrl,
         description: description.trim(),
         price: basePrice,
         stock: totalStock,
       };
-
-      // Lanjutkan kode lama kamu di bawah ini,
-      // mulai dari: let productId = editingId;
 
       let productId = editingId;
 
@@ -401,8 +554,8 @@ if (photoBase64) {
       const variantPayload = validVariants.map((s) => ({
         product_id: productId,
         size_name: s,
-        price: Number(sizes[s].price),
-        stock: Number(sizes[s].stock),
+        price: parseRibuan(sizes[s].price),
+        stock: parseRibuan(sizes[s].stock),
       }));
 
       const { error: insertVariantError } = await supabase
@@ -416,6 +569,7 @@ if (photoBase64) {
         );
       }
 
+      setFieldErrors({});
       setModalVisible(false);
       await loadProducts();
 
@@ -427,7 +581,6 @@ if (photoBase64) {
       );
     } catch (error: any) {
       console.error("Gagal menyimpan produk:", error);
-      console.log("Detail error penyimpanan:", error);
 
       showMessage(
         "Gagal Menyimpan",
@@ -438,13 +591,10 @@ if (photoBase64) {
     }
   };
 
- 
-const deleteProduct = (product: ProductItem) => {
-  const performDelete = async () => {
+  const performDeleteProduct = async (product: ProductItem) => {
     try {
       setLoading(true);
 
-      // Hapus varian produk terlebih dahulu.
       const { error: variantError } = await supabase
         .from(VARIANT_TABLE)
         .delete()
@@ -452,7 +602,6 @@ const deleteProduct = (product: ProductItem) => {
 
       if (variantError) throw variantError;
 
-      // Setelah varian berhasil dihapus, hapus produk.
       const { data, error } = await supabase
         .from(PRODUCT_TABLE)
         .delete()
@@ -461,8 +610,6 @@ const deleteProduct = (product: ProductItem) => {
 
       if (error) throw error;
 
-      // Jika tidak ada baris yang terhapus, kemungkinan
-      // akses DELETE ditolak atau produk tidak ditemukan.
       if (!data || data.length === 0) {
         throw new Error(
           "Produk tidak terhapus. Periksa policy DELETE pada tabel products."
@@ -484,66 +631,84 @@ const deleteProduct = (product: ProductItem) => {
     }
   };
 
-  if (Platform.OS === "web") {
-    const confirmed = window.confirm(
-      `Yakin ingin menghapus "${product.title}"?`
-    );
+  const deleteProduct = (product: ProductItem) => {
+    setDeleteConfirmProduct(product);
+  };
 
-    if (confirmed) {
-      void performDelete();
-    }
+  const renderSizeForm = (sizeName: SizeName) => {
+    const priceErrorMsg = fieldErrors[`${sizeName}_price`];
+    const stockErrorMsg = fieldErrors[`${sizeName}_stock`];
+    const isAllVariantsEmpty = Boolean(fieldErrors.variantsGeneral);
+    const isDisabled = isVariantDisabled(sizeName);
 
-    return;
-  }
-
-  Alert.alert(
-    "Hapus Produk",
-    `Yakin ingin menghapus "${product.title}"?`,
-    [
-      { text: "Batal", style: "cancel" },
-      {
-        text: "Hapus",
-        style: "destructive",
-        onPress: () => {
-          void performDelete();
-        },
-      },
-    ]
-  );
-};
-
-
-  const renderSizeForm = (sizeName: SizeName) => (
-    <View style={styles.sizeBox} key={sizeName}>
-      <Text style={styles.sizeHeading}>Ukuran {sizeName}</Text>
-
-      <View style={styles.inputRow}>
-        <View style={styles.flex}>
-          <Text style={styles.smallLabel}>Harga (Rp)</Text>
-          <TextInput
-            style={styles.smallInput}
-            value={sizes[sizeName].price}
-            onChangeText={(v) => updateSize(sizeName, "price", v)}
-            keyboardType="numeric"
-            placeholder="Contoh: 120000"
-            placeholderTextColor={COLORS.muted}
-          />
+    return (
+      <View
+        style={[styles.sizeBox, isDisabled && styles.sizeBoxDisabled]}
+        key={sizeName}
+      >
+        <View style={styles.sizeHeaderRow}>
+          <Text style={styles.sizeHeading}>Ukuran {sizeName}</Text>
+          {isDisabled ? (
+            <Text style={styles.lockedHint}>
+              Kosongkan ukuran {activeVariant} untuk mengisi
+            </Text>
+          ) : null}
         </View>
 
-        <View style={styles.flex}>
-          <Text style={styles.smallLabel}>Stok</Text>
-          <TextInput
-            style={styles.smallInput}
-            value={sizes[sizeName].stock}
-            onChangeText={(v) => updateSize(sizeName, "stock", v)}
-            keyboardType="numeric"
-            placeholder="0"
-            placeholderTextColor={COLORS.muted}
-          />
+        <View style={styles.inputRow}>
+          <View style={styles.flex}>
+            <Text style={styles.smallLabel}>Harga (Rp)</Text>
+            <TextInput
+              style={[
+                styles.smallInput,
+                !!priceErrorMsg && styles.inputError,
+                isDisabled && styles.smallInputDisabled,
+              ]}
+              value={sizes[sizeName].price}
+              onChangeText={(v) => updateSize(sizeName, "price", v)}
+              onFocus={(e: any) => {
+                if (isDisabled) {
+                  e?.target?.blur?.();
+                  e?.currentTarget?.blur?.();
+                }
+              }}
+              keyboardType="numeric"
+              placeholder="Contoh: 120.000"
+              placeholderTextColor={COLORS.muted}
+            />
+            {!isAllVariantsEmpty && priceErrorMsg ? (
+              <Text style={styles.inlineErrorText}>{priceErrorMsg}</Text>
+            ) : null}
+          </View>
+
+          <View style={styles.flex}>
+            <Text style={styles.smallLabel}>Stok</Text>
+            <TextInput
+              style={[
+                styles.smallInput,
+                !!stockErrorMsg && styles.inputError,
+                isDisabled && styles.smallInputDisabled,
+              ]}
+              value={sizes[sizeName].stock}
+              onChangeText={(v) => updateSize(sizeName, "stock", v)}
+              onFocus={(e: any) => {
+                if (isDisabled) {
+                  e?.target?.blur?.();
+                  e?.currentTarget?.blur?.();
+                }
+              }}
+              keyboardType="numeric"
+              placeholder="0"
+              placeholderTextColor={COLORS.muted}
+            />
+            {!isAllVariantsEmpty && stockErrorMsg ? (
+              <Text style={styles.inlineErrorText}>{stockErrorMsg}</Text>
+            ) : null}
+          </View>
         </View>
       </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -560,7 +725,10 @@ const deleteProduct = (product: ProductItem) => {
         <View style={styles.headerDivider} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.pageIntro}>
           <Text style={styles.pageTitle}>Kelola Toko</Text>
           <Text style={styles.pageSubtitle}>Kelola Produk & Pesanan</Text>
@@ -609,7 +777,7 @@ const deleteProduct = (product: ProductItem) => {
                   {VARIANTS.map((s) => (
                     <Text style={styles.stockText} key={s}>
                       {s}: {rupiah(item.sizes[s].price)} · Stok{" "}
-                      {item.sizes[s].stock || "0"}
+                      {formatRibuan(item.sizes[s].stock) || "0"}
                     </Text>
                   ))}
 
@@ -648,10 +816,10 @@ const deleteProduct = (product: ProductItem) => {
         transparent
         animationType="slide"
         onRequestClose={() => {
-  if (!saving) {
-    setModalVisible(false);
-  }
-}}
+          if (!saving) {
+            setModalVisible(false);
+          }
+        }}
       >
         <View style={styles.overlay}>
           <View style={styles.modal}>
@@ -673,7 +841,10 @@ const deleteProduct = (product: ProductItem) => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView
+              ref={modalScrollRef}
+              keyboardShouldPersistTaps="handled"
+            >
               <Text style={styles.label}>Foto Buket</Text>
               <TouchableOpacity
                 style={styles.photoPicker}
@@ -689,53 +860,146 @@ const deleteProduct = (product: ProductItem) => {
                 </View>
               </TouchableOpacity>
 
-              <Text style={styles.label}>Nama Buket</Text>
+              <Text style={styles.label}>
+                Nama Buket<Text style={styles.requiredStar}> *</Text>
+              </Text>
               <TextInput
-                style={styles.input}
+                style={[
+                  styles.input,
+                  !!fieldErrors.title && styles.inputError,
+                ]}
                 value={title}
-                onChangeText={setTitle}
+                onChangeText={(text) => {
+                  setTitle(text);
+                  if (fieldErrors.title) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.title;
+                      return next;
+                    });
+                  }
+                }}
                 placeholder="Contoh: Pink Romance"
                 placeholderTextColor={COLORS.muted}
               />
+              {fieldErrors.title ? (
+                <Text style={styles.inlineErrorText}>{fieldErrors.title}</Text>
+              ) : null}
 
-              <Text style={styles.label}>Kategori</Text>
+              <Text style={styles.label}>
+                Kategori<Text style={styles.requiredStar}> *</Text>
+              </Text>
               <TouchableOpacity
-                style={styles.input}
+                style={[
+                  styles.input,
+                  dropdownOpen && styles.inputDropdownOpen,
+                  !!fieldErrors.category && styles.inputError,
+                ]}
                 onPress={() => setDropdownOpen(!dropdownOpen)}
               >
-                <Text style={styles.inputText}>{category}</Text>
+                <Text
+                  style={[
+                    styles.inputText,
+                    !category && { color: COLORS.muted },
+                    !!category && styles.inputTextSelected,
+                  ]}
+                >
+                  {category || "Pilih kategori buket"}
+                </Text>
                 <Ionicons
                   name={dropdownOpen ? "chevron-up" : "chevron-down"}
                   size={18}
                   color={COLORS.primary}
                 />
               </TouchableOpacity>
+              {fieldErrors.category ? (
+                <Text style={styles.inlineErrorText}>
+                  {fieldErrors.category}
+                </Text>
+              ) : null}
 
-              {dropdownOpen &&
-                CATEGORIES.map((c) => (
-                  <TouchableOpacity
-                    key={c}
-                    style={styles.dropdownItem}
-                    onPress={() => {
-                      setCategory(c);
-                      setDropdownOpen(false);
-                    }}
-                  >
-                    <Text style={styles.inputText}>{c}</Text>
-                  </TouchableOpacity>
-                ))}
+              {dropdownOpen && (
+                <View style={styles.dropdownMenu}>
+                  {CATEGORIES.map((c, index) => {
+                    const isSelected = c === category;
+                    const isLast = index === CATEGORIES.length - 1;
+                    return (
+                      <TouchableOpacity
+                        key={c}
+                        style={[
+                          styles.dropdownItem,
+                          isSelected && styles.dropdownItemActive,
+                          isLast && { borderBottomWidth: 0 },
+                        ]}
+                        onPress={() => {
+                          setCategory(c);
+                          setDropdownOpen(false);
+                          if (fieldErrors.category) {
+                            setFieldErrors((prev) => {
+                              const next = { ...prev };
+                              delete next.category;
+                              return next;
+                            });
+                          }
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.inputText,
+                            isSelected && styles.dropdownItemTextActive,
+                          ]}
+                        >
+                          {c}
+                        </Text>
+                        {isSelected ? (
+                          <Ionicons
+                            name="checkmark"
+                            size={16}
+                            color={COLORS.primary}
+                          />
+                        ) : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
 
               <Text style={styles.label}>Deskripsi</Text>
               <TextInput
-                style={[styles.input, styles.descriptionInput]}
+                style={[
+                  styles.input,
+                  styles.descriptionInput,
+                  !!fieldErrors.description && styles.inputError,
+                ]}
                 value={description}
-                onChangeText={setDescription}
+                onChangeText={(text) => {
+                  setDescription(text);
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.description;
+                      return next;
+                    });
+                  }
+                }}
                 placeholder="Deskripsi buket (opsional)"
                 multiline
                 placeholderTextColor={COLORS.muted}
               />
+              {fieldErrors.description ? (
+                <Text style={styles.inlineErrorText}>
+                  {fieldErrors.description}
+                </Text>
+              ) : null}
 
-              <Text style={styles.sectionTitle}>Harga & Stok Varian</Text>
+              <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
+                Harga & Stok Varian<Text style={styles.requiredStar}> *</Text>
+              </Text>
+              {fieldErrors.variantsGeneral ? (
+                <Text style={styles.inlineErrorText}>
+                  {fieldErrors.variantsGeneral}
+                </Text>
+              ) : null}
               {VARIANTS.map(renderSizeForm)}
 
               <TouchableOpacity
@@ -752,6 +1016,68 @@ const deleteProduct = (product: ProductItem) => {
                 )}
               </TouchableOpacity>
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Notifikasi Validasi & Status di Dalam Aplikasi */}
+      <Modal
+        visible={notifModal.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() =>
+          setNotifModal((prev) => ({ ...prev, visible: false }))
+        }
+      >
+        <View style={styles.notifOverlay}>
+          <View style={styles.notifCard}>
+            <Text style={styles.notifTitle}>{notifModal.title}</Text>
+            <Text style={styles.notifMessage}>{notifModal.message}</Text>
+            <TouchableOpacity
+              style={styles.notifSingleBtn}
+              onPress={() =>
+                setNotifModal((prev) => ({ ...prev, visible: false }))
+              }
+            >
+              <Text style={styles.notifPrimaryText}>OK</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Konfirmasi Hapus di Dalam Aplikasi */}
+      <Modal
+        visible={deleteConfirmProduct !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDeleteConfirmProduct(null)}
+      >
+        <View style={styles.notifOverlay}>
+          <View style={styles.notifCard}>
+            <Text style={styles.notifTitle}>Hapus Produk</Text>
+            <Text style={styles.notifMessage}>
+              Yakin ingin menghapus "{deleteConfirmProduct?.title}"?
+            </Text>
+            <View style={styles.notifButtonRow}>
+              <TouchableOpacity
+                style={styles.notifSecondaryBtn}
+                onPress={() => setDeleteConfirmProduct(null)}
+              >
+                <Text style={styles.notifSecondaryText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.notifPrimaryBtn}
+                onPress={() => {
+                  const target = deleteConfirmProduct;
+                  setDeleteConfirmProduct(null);
+                  if (target) {
+                    void performDeleteProduct(target);
+                  }
+                }}
+              >
+                <Text style={styles.notifPrimaryText}>Hapus</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -887,6 +1213,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 7,
   },
+  requiredStar: {
+    color: COLORS.error,
+    fontWeight: "700",
+  },
   photoPicker: {
     flexDirection: "row",
     alignItems: "center",
@@ -909,14 +1239,50 @@ const styles = StyleSheet.create({
     color: COLORS.dark,
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
+  },
+  inputDropdownOpen: {
+    borderColor: COLORS.primary,
+  },
+  inputError: {
+    borderColor: COLORS.error,
+    borderWidth: 1.5,
+  },
+  inlineErrorText: {
+    color: COLORS.error,
+    fontSize: 11,
+    marginTop: 4,
   },
   inputText: { color: COLORS.dark, fontSize: 13 },
+  inputTextSelected: {
+    fontWeight: "600",
+    color: COLORS.primary,
+  },
   descriptionInput: { minHeight: 75, textAlignVertical: "top" },
-  dropdownItem: {
+  dropdownMenu: {
+    marginTop: 6,
     backgroundColor: COLORS.white,
-    padding: 13,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    overflow: "hidden",
+  },
+  dropdownItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.white,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderColor: COLORS.border,
+  },
+  dropdownItemActive: {
+    backgroundColor: COLORS.lightPink,
+  },
+  dropdownItemTextActive: {
+    fontWeight: "700",
+    color: COLORS.primary,
   },
   sizeBox: {
     backgroundColor: COLORS.white,
@@ -926,11 +1292,24 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
+  sizeBoxDisabled: {
+    backgroundColor: "#F6F0EC",
+    opacity: 0.65,
+  },
+  sizeHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
+  },
   sizeHeading: {
     fontSize: 13,
     fontWeight: "700",
     color: COLORS.primary,
-    marginBottom: 10,
+  },
+  lockedHint: {
+    fontSize: 10,
+    color: COLORS.textMuted,
   },
   inputRow: { flexDirection: "row", gap: 10 },
   flex: { flex: 1 },
@@ -945,6 +1324,10 @@ const styles = StyleSheet.create({
     color: COLORS.dark,
     fontSize: 12,
   },
+  smallInputDisabled: {
+    backgroundColor: "#EFE8E3",
+    color: COLORS.muted,
+  },
   saveButton: {
     backgroundColor: COLORS.primary,
     minHeight: 48,
@@ -955,4 +1338,73 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   saveButtonText: { color: COLORS.white, fontWeight: "700", fontSize: 14 },
+  notifOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 24,
+  },
+  notifCard: {
+    width: "100%",
+    maxWidth: 320,
+    backgroundColor: COLORS.bgApp,
+    borderRadius: 20,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: COLORS.accentPink,
+    alignItems: "center",
+  },
+  notifTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.primary,
+    marginBottom: 6,
+    textAlign: "center",
+  },
+  notifMessage: {
+    fontSize: 12,
+    color: COLORS.primary,
+    textAlign: "center",
+    lineHeight: 18,
+    marginBottom: 18,
+  },
+  notifButtonRow: {
+    flexDirection: "row",
+    gap: 10,
+    width: "100%",
+  },
+  notifPrimaryBtn: {
+    flex: 1,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  notifSecondaryBtn: {
+    flex: 1,
+    backgroundColor: "transparent",
+    borderWidth: 1,
+    borderColor: COLORS.accentPink,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  notifSingleBtn: {
+    width: "100%",
+    backgroundColor: COLORS.primary,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  notifPrimaryText: {
+    color: COLORS.bgApp,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  notifSecondaryText: {
+    color: COLORS.primary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
 });
