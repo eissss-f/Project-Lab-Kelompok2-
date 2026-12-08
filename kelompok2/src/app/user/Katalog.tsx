@@ -148,6 +148,17 @@ export default function Katalog() {
 
   // Muat produk saat halaman pertama kali dibuka
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      const linkId = 'google-fonts-ra-scrafts-montserrat';
+      if (!document.getElementById(linkId)) {
+        const link = document.createElement('link');
+        link.id = linkId;
+        link.href = 'https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap';
+        link.rel = 'stylesheet';
+        document.head.appendChild(link);
+      }
+    }
+
     fetchProducts();
   }, [fetchProducts]);
 
@@ -329,6 +340,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    backgroundColor: '#FFF8F0',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E8A6BD',
+    zIndex: 2,
+    elevation: 3,
+    shadowColor: '#49343C',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
   brandTitle: {
     fontFamily: 'Times New Roman',
@@ -355,6 +375,7 @@ const styles = StyleSheet.create({
   },
   headline: {
     fontSize: 27,
+    fontFamily: 'Montserrat',
     color: '#A83F68',
   },
   subheadline: {
@@ -373,6 +394,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     gap: 10,
     marginBottom: 12,
+    shadowColor: '#49343C',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
   },
   searchInput: {
     flex: 1,
@@ -386,8 +412,8 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   categoryChip: {
-    paddingHorizontal: 14,
-    height: 36,
+    paddingHorizontal: 12,
+    height: 32,
     borderRadius: 100,
     borderWidth: 1,
     borderColor: '#E8A6BD',
@@ -400,6 +426,8 @@ const styles = StyleSheet.create({
   categoryText: {
     fontSize: 12,
     color: '#A83F68',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   categoryTextActive: {
     fontWeight: '600',

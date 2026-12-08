@@ -42,14 +42,14 @@ export function loadCart(): CartItem[] {
                             ...item,
                             quantity: safeQty,
                             qty: safeQty,
-                            selected: false,
+                            selected: Boolean(item.selected),
                         };
                     });
                 }
             }
         } catch {}
     }
-    return inMemoryCart.map((item) => ({ ...item, selected: false }));
+    return inMemoryCart.map((item) => ({ ...item, selected: Boolean(item.selected) }));
 }
 
 export function saveCart(items: CartItem[]) {
@@ -392,9 +392,12 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                padding: '16px 16px 12px 16px',
-                borderBottom: '1px solid #EED7D8',
+                justifyContent: 'center',
+                height: '60px',
+                padding: '0 16px',
+                borderBottom: '1px solid #E8A6BD',
                 backgroundColor: '#FFF8F0',
+                boxSizing: 'border-box',
                 flexShrink: 0,
                 zIndex: 2
             }}>
@@ -404,7 +407,7 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                     style={{
                         position: 'absolute',
                         left: '16px',
-                        top: '16px',
+                        top: '12px',
                         width: '36px',
                         height: '36px',
                         borderRadius: '50%',

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { ChevronDown } from 'lucide-react-native';
+import { ScrollView } from 'react-native';
 import { useCart, CartItem, parsePrice } from './keranjang';
 import { supabase } from '../../../lib/supabase';
 
@@ -15,6 +17,18 @@ interface FieldErrors {
 }
 
 const POPPINS_FONT = "'Poppins', -apple-system, BlinkMacSystemFont, sans-serif";
+const PICKUP_TIME_OPTIONS = Array.from({ length: 14 }, (_, index) => {
+    const hour = String(index + 8).padStart(2, '0');
+    return { value: `${hour}:00`, label: `${hour}.00` };
+});
+
+const getDateValue = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const parseDateValue = (value: string) => {
+    const [year, month, day] = value.split('-').map(Number);
+    return new Date(year, month - 1, day);
+};
 
 export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => void }) {
     const router = useRouter();
@@ -139,11 +153,11 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
         fetchUserProfile();
 
         if (typeof document !== 'undefined') {
-            const linkId = 'google-fonts-ra-scrafts-poppins';
+            const linkId = 'google-fonts-ra-scrafts';
             if (!document.getElementById(linkId)) {
                 const link = document.createElement('link');
                 link.id = linkId;
-                link.href = 'https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap';
+                link.href = 'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@300;400;500;600;700&display=swap';
                 link.rel = 'stylesheet';
                 document.head.appendChild(link);
             }
@@ -158,7 +172,13 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
     const [recipientName, setRecipientName] = useState<string>('');
     const [cardMessage, setCardMessage] = useState<string>('');
     const [pickupDate, setPickupDate] = useState<string>('');
+    const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
+    const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
+        const today = new Date();
+        return new Date(today.getFullYear(), today.getMonth(), 1);
+    });
     const [pickupTime, setPickupTime] = useState<string>('');
+    const [showPickupTimeOptions, setShowPickupTimeOptions] = useState<boolean>(false);
     const [paymentMethod, setPaymentMethod] = useState<'DANA' | 'GoPay' | 'SeaBank' | ''>('');
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -231,16 +251,6 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
             errors.pickupTime = 'Jam pengambilan wajib dipilih.';
         }
 
-        if (!paymentMethod) {
-            errors.paymentMethod = 'Metode pembayaran wajib dipilih.';
-        }
-
-        if (fileValidationError) {
-            errors.paymentProof = fileValidationError;
-        } else if (!selectedFile) {
-            errors.paymentProof = 'Bukti pembayaran wajib diunggah.';
-        }
-
         return errors;
     }, [
         cartSummary,
@@ -259,6 +269,35 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
     ]);
 
     const visibleErrors: FieldErrors = hasInteracted ? computedErrors : {};
+    const today = new Date();
+    const calendarFirstDay = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
+    const calendarOffset = (calendarFirstDay.getDay() + 6) % 7;
+    const calendarDayCount = new Date(
+        calendarMonth.getFullYear(),
+        calendarMonth.getMonth() + 1,
+        0
+    ).getDate();
+    const calendarCellCount = Math.ceil((calendarOffset + calendarDayCount) / 7) * 7;
+    const calendarDays = Array.from(
+        { length: calendarCellCount },
+        (_, index) => new Date(
+            calendarMonth.getFullYear(),
+            calendarMonth.getMonth(),
+            index - calendarOffset + 1
+        )
+    );
+    const formattedPickupDate = pickupDate
+        ? new Intl.DateTimeFormat('id-ID', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+        }).format(parseDateValue(pickupDate))
+        : '';
+    const openDatePicker = () => {
+        const dateToShow = pickupDate ? parseDateValue(pickupDate) : today;
+        setCalendarMonth(new Date(dateToShow.getFullYear(), dateToShow.getMonth(), 1));
+        setShowDatePicker(true);
+    };
 
     // Fungsi untuk mendapatkan nomor tujuan berdasarkan metode pembayaran
     const getPaymentDestinationNumber = () => {
@@ -311,17 +350,15 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
     const handleBack = () => {
         if (onBackToCart) {
             onBackToCart();
-        } else {
-            try {
-                router.back();
-            } catch {
-                try {
-                    router.push('/user/keranjang' as any);
-                } catch {
-                    // fallback
-                }
-            }
+            return;
         }
+
+        if (router.canGoBack()) {
+            router.back();
+            return;
+        }
+
+        router.replace('/user/keranjang' as any);
     };
 
     const handleSubmitOrder = async () => {
@@ -525,9 +562,12 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                padding: '12px 16px 12px 16px',
-                borderBottom: '1px solid #EED7D8',
+                justifyContent: 'center',
+                height: '60px',
+                padding: '0 16px',
+                borderBottom: '1px solid #E8A6BD',
                 backgroundColor: '#FFF8F0',
+                boxSizing: 'border-box',
                 flexShrink: 0
             }}>
                 <button
@@ -556,8 +596,8 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                     &#8249;
                 </button>
                 <h1 style={{
-                    fontSize: '22px',
-                    fontFamily: POPPINS_FONT,
+                    fontSize: '25px',
+                    fontFamily: "'Playfair Display', serif",
                     fontWeight: 600,
                     color: '#A83F68',
                     margin: 0,
@@ -878,27 +918,33 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                             <label style={{ fontSize: '10px', color: '#A83F68', display: 'block', marginBottom: '3px', opacity: 0.8 }}>
                                 Tanggal Pengambilan *
                             </label>
-                            <input
-                                type="date"
-                                value={pickupDate}
-                                onChange={(e) => {
-                                    setHasInteracted(true);
-                                    setPickupDate(e.target.value);
-                                }}
+                            <button
+                                type="button"
+                                aria-label={pickupDate
+                                    ? `Tanggal pengambilan: ${formattedPickupDate}`
+                                    : 'Pilih tanggal pengambilan'}
+                                onClick={openDatePicker}
                                 style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
                                     width: '100%',
+                                    height: '34px',
                                     border: visibleErrors.pickupDate ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                                    padding: '8px 10px',
+                                    padding: '0 10px',
                                     borderRadius: '10px',
                                     fontSize: '11px',
-                                    color: '#A83F68',
+                                    color: pickupDate ? '#A83F68' : '#A83F6880',
                                     backgroundColor: '#FFF8F0',
                                     boxSizing: 'border-box',
-                                    outline: 'none',
+                                    textAlign: 'left',
                                     fontFamily: POPPINS_FONT,
-                                    cursor: 'pointer'
+                                    cursor: 'pointer',
                                 }}
-                            />
+                            >
+                                <span>{formattedPickupDate || 'Pilih tanggal'}</span>
+                                <span aria-hidden="true" style={{ color: '#A83F68', fontSize: '23px', lineHeight: 1 }}>▦</span>
+                            </button>
                             {visibleErrors.pickupDate && (
                                 <span style={errorTextStyle}>{visibleErrors.pickupDate}</span>
                             )}
@@ -907,27 +953,118 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                             <label style={{ fontSize: '10px', color: '#A83F68', display: 'block', marginBottom: '3px', opacity: 0.8 }}>
                                 Jam Pengambilan *
                             </label>
-                            <input
-                                type="time"
-                                value={pickupTime}
-                                onChange={(e) => {
-                                    setHasInteracted(true);
-                                    setPickupTime(e.target.value);
+                            <div
+                                onBlur={(event) => {
+                                    if (
+                                        !(event.relatedTarget instanceof HTMLElement) ||
+                                        !event.currentTarget.contains(event.relatedTarget)
+                                    ) {
+                                        setShowPickupTimeOptions(false);
+                                    }
                                 }}
                                 style={{
-                                    width: '100%',
-                                    border: visibleErrors.pickupTime ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                                    padding: '8px 10px',
-                                    borderRadius: '10px',
-                                    fontSize: '11px',
-                                    color: '#A83F68',
-                                    backgroundColor: '#FFF8F0',
-                                    boxSizing: 'border-box',
-                                    outline: 'none',
-                                    fontFamily: POPPINS_FONT,
-                                    cursor: 'pointer'
+                                    position: 'relative',
+                                    zIndex: showPickupTimeOptions ? 20 : 1,
                                 }}
-                            />
+                            >
+                                <button
+                                    type="button"
+                                    aria-label={pickupTime
+                                        ? `Jam pengambilan: ${PICKUP_TIME_OPTIONS.find((option) => option.value === pickupTime)?.label}`
+                                        : 'Pilih jam pengambilan'}
+                                    aria-haspopup="listbox"
+                                    aria-expanded={showPickupTimeOptions}
+                                    onClick={() => setShowPickupTimeOptions((isOpen) => !isOpen)}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        width: '100%',
+                                        height: '34px',
+                                        border: visibleErrors.pickupTime ? '1px solid #D9385A' : '1px solid #E8A6BD',
+                                        padding: '0 10px',
+                                        borderRadius: '10px',
+                                        fontSize: '11px',
+                                        color: pickupTime ? '#A83F68' : '#A83F6880',
+                                        backgroundColor: '#FFF8F0',
+                                        boxSizing: 'border-box',
+                                        textAlign: 'left',
+                                        fontFamily: POPPINS_FONT,
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <span>
+                                        {PICKUP_TIME_OPTIONS.find((option) => option.value === pickupTime)?.label || 'Pilih jam'}
+                                    </span>
+                                    <ChevronDown
+                                        size={16}
+                                        strokeWidth={2.5}
+                                        style={{
+                                            flexShrink: 0,
+                                            transform: showPickupTimeOptions ? 'rotate(180deg)' : 'none',
+                                        }}
+                                    />
+                                </button>
+                                {showPickupTimeOptions && (
+                                    <div
+                                        role="listbox"
+                                        aria-label="Pilihan jam pengambilan"
+                                        style={{
+                                            position: 'absolute',
+                                            bottom: 'calc(100% + 6px)',
+                                            left: 0,
+                                            width: '100%',
+                                            border: '1px solid #E8A6BD',
+                                            borderRadius: '12px',
+                                            backgroundColor: '#FFF8F0',
+                                            boxShadow: '0 8px 20px rgba(90, 35, 57, 0.18)',
+                                            boxSizing: 'border-box',
+                                            overflow: 'hidden',
+                                        }}
+                                    >
+                                        <ScrollView
+                                            style={{ height: 180 }}
+                                            nestedScrollEnabled
+                                            showsVerticalScrollIndicator
+                                            keyboardShouldPersistTaps="handled"
+                                        >
+                                            {PICKUP_TIME_OPTIONS.map(({ value, label }) => {
+                                                const isSelected = pickupTime === value;
+                                                return (
+                                                    <button
+                                                        key={value}
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={isSelected}
+                                                        onClick={() => {
+                                                            setHasInteracted(true);
+                                                            setPickupTime(value);
+                                                            setShowPickupTimeOptions(false);
+                                                        }}
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            width: '100%',
+                                                            minHeight: '34px',
+                                                            padding: '0 12px',
+                                                            border: 'none',
+                                                            borderBottom: '1px solid #F0DCE2',
+                                                            backgroundColor: isSelected ? '#F7E6E6' : 'transparent',
+                                                            color: '#A83F68',
+                                                            fontSize: '12px',
+                                                            textAlign: 'left',
+                                                            fontFamily: POPPINS_FONT,
+                                                            cursor: 'pointer',
+                                                        }}
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </ScrollView>
+                                    </div>
+                                )}
+                            </div>
                             {visibleErrors.pickupTime && (
                                 <span style={errorTextStyle}>{visibleErrors.pickupTime}</span>
                             )}
@@ -1263,6 +1400,218 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
                         >
                             Oke, Lengkapi
                         </button>
+                    </div>
+                </div>
+            )}
+
+            {showDatePicker && (
+                <div
+                    onClick={() => setShowDatePicker(false)}
+                    style={{
+                        position: 'absolute',
+                        inset: 0,
+                        zIndex: 97,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '20px',
+                        backgroundColor: 'rgba(42, 24, 31, 0.42)',
+                        backdropFilter: 'blur(2px)',
+                        fontFamily: POPPINS_FONT,
+                    }}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Pilih tanggal pengambilan"
+                        onClick={(event) => event.stopPropagation()}
+                        style={{
+                            width: '100%',
+                            maxWidth: '340px',
+                            padding: '18px',
+                            border: '1px solid #E8A6BD',
+                            borderRadius: '20px',
+                            backgroundColor: '#FFF8F0',
+                            boxShadow: '0 12px 32px rgba(90, 35, 57, 0.24)',
+                            boxSizing: 'border-box',
+                        }}
+                    >
+                        <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            marginBottom: '14px',
+                        }}>
+                            <div>
+                                <div style={{ color: '#A83F68', fontSize: '10px', opacity: 0.75 }}>
+                                    TANGGAL PENGAMBILAN
+                                </div>
+                                <div style={{
+                                    color: '#71324D',
+                                    fontSize: '16px',
+                                    fontWeight: 600,
+                                    marginTop: '2px',
+                                }}>
+                                    {new Intl.DateTimeFormat('id-ID', {
+                                        month: 'long',
+                                        year: 'numeric',
+                                    }).format(calendarMonth)}
+                                </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                                <button
+                                    type="button"
+                                    aria-label="Bulan sebelumnya"
+                                    onClick={() => setCalendarMonth(new Date(
+                                        calendarMonth.getFullYear(),
+                                        calendarMonth.getMonth() - 1,
+                                        1
+                                    ))}
+                                    style={{
+                                        width: '34px',
+                                        height: '34px',
+                                        border: '1px solid #E8A6BD',
+                                        borderRadius: '10px',
+                                        backgroundColor: '#FFFFFF',
+                                        color: '#A83F68',
+                                        fontSize: '20px',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    ‹
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-label="Bulan berikutnya"
+                                    onClick={() => setCalendarMonth(new Date(
+                                        calendarMonth.getFullYear(),
+                                        calendarMonth.getMonth() + 1,
+                                        1
+                                    ))}
+                                    style={{
+                                        width: '34px',
+                                        height: '34px',
+                                        border: '1px solid #E8A6BD',
+                                        borderRadius: '10px',
+                                        backgroundColor: '#FFFFFF',
+                                        color: '#A83F68',
+                                        fontSize: '20px',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    ›
+                                </button>
+                            </div>
+                        </div>
+
+                        <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                            gap: '4px',
+                            textAlign: 'center',
+                        }}>
+                            {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
+                                <div key={day} style={{
+                                    padding: '7px 0',
+                                    color: '#A83F68',
+                                    fontSize: '10px',
+                                    fontWeight: 600,
+                                }}>
+                                    {day}
+                                </div>
+                            ))}
+                            {calendarDays.map((date) => {
+                                const dateValue = getDateValue(date);
+                                const isSelected = dateValue === pickupDate;
+                                const isOutsideMonth = date.getMonth() !== calendarMonth.getMonth();
+
+                                return (
+                                    <button
+                                        key={dateValue}
+                                        type="button"
+                                        aria-label={new Intl.DateTimeFormat('id-ID', {
+                                            day: 'numeric',
+                                            month: 'long',
+                                            year: 'numeric',
+                                        }).format(date)}
+                                        aria-pressed={isSelected}
+                                        onClick={() => {
+                                            setHasInteracted(true);
+                                            setPickupDate(dateValue);
+                                            setShowDatePicker(false);
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            aspectRatio: '1',
+                                            minHeight: '34px',
+                                            padding: 0,
+                                            border: isSelected ? '1px solid #A83F68' : '1px solid transparent',
+                                            borderRadius: '11px',
+                                            backgroundColor: isSelected ? '#A83F68' : 'transparent',
+                                            color: isSelected
+                                                ? '#FFFFFF'
+                                                : isOutsideMonth
+                                                    ? '#C39AA9'
+                                                    : '#49343C',
+                                            fontSize: '12px',
+                                            fontWeight: isSelected ? 600 : 400,
+                                            cursor: 'pointer',
+                                            fontFamily: POPPINS_FONT,
+                                        }}
+                                    >
+                                        {date.getDate()}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        <div style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            borderTop: '1px solid #F0DCE2',
+                            marginTop: '12px',
+                            paddingTop: '10px',
+                        }}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPickupDate('');
+                                    setShowDatePicker(false);
+                                }}
+                                style={{
+                                    border: 'none',
+                                    padding: '6px 2px',
+                                    backgroundColor: 'transparent',
+                                    color: '#A83F68',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    fontFamily: POPPINS_FONT,
+                                }}
+                            >
+                                Hapus tanggal
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setHasInteracted(true);
+                                    setPickupDate(getDateValue(today));
+                                    setShowDatePicker(false);
+                                }}
+                                style={{
+                                    border: 'none',
+                                    padding: '6px 2px',
+                                    backgroundColor: 'transparent',
+                                    color: '#A83F68',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    fontFamily: POPPINS_FONT,
+                                }}
+                            >
+                                Hari ini
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
