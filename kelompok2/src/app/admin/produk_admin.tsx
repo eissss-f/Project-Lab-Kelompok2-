@@ -308,26 +308,11 @@ export default function KelolaProdukScreen() {
     }
   };
 
-  const activeVariant = VARIANTS.find(
-    (s) => sizes[s].price.trim() !== "" || sizes[s].stock.trim() !== ""
-  );
-
-  const isVariantDisabled = (sizeName: SizeName) => {
-    const isCurrentEmpty =
-      sizes[sizeName].price.trim() === "" &&
-      sizes[sizeName].stock.trim() === "";
-    return Boolean(
-      activeVariant && activeVariant !== sizeName && isCurrentEmpty
-    );
-  };
-
   const updateSize = (
     sizeName: SizeName,
     field: keyof SizeDetail,
     value: string
   ) => {
-    if (isVariantDisabled(sizeName)) return;
-
     const formattedValue = formatRibuan(value);
 
     setSizes((previous) => ({
@@ -639,20 +624,11 @@ export default function KelolaProdukScreen() {
     const priceErrorMsg = fieldErrors[`${sizeName}_price`];
     const stockErrorMsg = fieldErrors[`${sizeName}_stock`];
     const isAllVariantsEmpty = Boolean(fieldErrors.variantsGeneral);
-    const isDisabled = isVariantDisabled(sizeName);
 
     return (
-      <View
-        style={[styles.sizeBox, isDisabled && styles.sizeBoxDisabled]}
-        key={sizeName}
-      >
+      <View style={styles.sizeBox} key={sizeName}>
         <View style={styles.sizeHeaderRow}>
           <Text style={styles.sizeHeading}>Ukuran {sizeName}</Text>
-          {isDisabled ? (
-            <Text style={styles.lockedHint}>
-              Kosongkan ukuran {activeVariant} untuk mengisi
-            </Text>
-          ) : null}
         </View>
 
         <View style={styles.inputRow}>
@@ -662,16 +638,9 @@ export default function KelolaProdukScreen() {
               style={[
                 styles.smallInput,
                 !!priceErrorMsg && styles.inputError,
-                isDisabled && styles.smallInputDisabled,
               ]}
               value={sizes[sizeName].price}
               onChangeText={(v) => updateSize(sizeName, "price", v)}
-              onFocus={(e: any) => {
-                if (isDisabled) {
-                  e?.target?.blur?.();
-                  e?.currentTarget?.blur?.();
-                }
-              }}
               keyboardType="numeric"
               placeholder="Contoh: 120.000"
               placeholderTextColor={COLORS.muted}
@@ -687,16 +656,9 @@ export default function KelolaProdukScreen() {
               style={[
                 styles.smallInput,
                 !!stockErrorMsg && styles.inputError,
-                isDisabled && styles.smallInputDisabled,
               ]}
               value={sizes[sizeName].stock}
               onChangeText={(v) => updateSize(sizeName, "stock", v)}
-              onFocus={(e: any) => {
-                if (isDisabled) {
-                  e?.target?.blur?.();
-                  e?.currentTarget?.blur?.();
-                }
-              }}
               keyboardType="numeric"
               placeholder="0"
               placeholderTextColor={COLORS.muted}
@@ -1292,10 +1254,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  sizeBoxDisabled: {
-    backgroundColor: "#F6F0EC",
-    opacity: 0.65,
-  },
   sizeHeaderRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1306,10 +1264,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: COLORS.primary,
-  },
-  lockedHint: {
-    fontSize: 10,
-    color: COLORS.textMuted,
   },
   inputRow: { flexDirection: "row", gap: 10 },
   flex: { flex: 1 },
@@ -1323,10 +1277,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     color: COLORS.dark,
     fontSize: 12,
-  },
-  smallInputDisabled: {
-    backgroundColor: "#EFE8E3",
-    color: COLORS.muted,
   },
   saveButton: {
     backgroundColor: COLORS.primary,
