@@ -1,7 +1,28 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import {
+    View,
+    Text,
+    TouchableOpacity,
+    Pressable,
+    TextInput,
+    Image,
+    ScrollView,
+    Modal,
+    StyleSheet,
+    Platform,
+    KeyboardAvoidingView,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { ChevronDown } from 'lucide-react-native';
-import { ScrollView } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { decode } from 'base64-arraybuffer';
+import {
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Calendar,
+    Upload,
+} from 'lucide-react-native';
 import { useCart, CartItem, parsePrice } from './keranjang';
 import { supabase } from '../../../lib/supabase';
 
@@ -16,11 +37,34 @@ interface FieldErrors {
     paymentProof?: string;
 }
 
-const POPPINS_FONT = "'Poppins', -apple-system, BlinkMacSystemFont, sans-serif";
+interface SelectedImageFile {
+    uri: string;
+    name: string;
+    mimeType: string;
+    base64?: string | null;
+}
+
 const PICKUP_TIME_OPTIONS = Array.from({ length: 14 }, (_, index) => {
     const hour = String(index + 8).padStart(2, '0');
     return { value: `${hour}:00`, label: `${hour}.00` };
 });
+
+const MONTH_NAMES_ID = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+];
+
+const DAY_HEADERS_ID = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
 const getDateValue = (date: Date) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -29,6 +73,12 @@ const parseDateValue = (value: string) => {
     const [year, month, day] = value.split('-').map(Number);
     return new Date(year, month - 1, day);
 };
+
+const formatDateId = (date: Date) =>
+    `${date.getDate()} ${MONTH_NAMES_ID[date.getMonth()]} ${date.getFullYear()}`;
+
+const formatMonthYearId = (date: Date) =>
+    `${MONTH_NAMES_ID[date.getMonth()]} ${date.getFullYear()}`;
 
 export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => void }) {
     const router = useRouter();
@@ -152,17 +202,6 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
 
         fetchUserProfile();
 
-        if (typeof document !== 'undefined') {
-            const linkId = 'google-fonts-ra-scrafts';
-            if (!document.getElementById(linkId)) {
-                const link = document.createElement('link');
-                link.id = linkId;
-                link.href = 'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@300;400;500;600;700&display=swap';
-                link.rel = 'stylesheet';
-                document.head.appendChild(link);
-            }
-        }
-
         return () => {
             isMounted = false;
         };
@@ -174,14 +213,13 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
     const [pickupDate, setPickupDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
     const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
-        const today = new Date();
-        return new Date(today.getFullYear(), today.getMonth(), 1);
+        const now = new Date();
+        return new Date(now.getFullYear(), now.getMonth(), 1);
     });
     const [pickupTime, setPickupTime] = useState<string>('');
     const [showPickupTimeOptions, setShowPickupTimeOptions] = useState<boolean>(false);
     const [paymentMethod, setPaymentMethod] = useState<'DANA' | 'GoPay' | 'SeaBank' | ''>('');
-    const [selectedFile, setSelectedFile] = useState<File | null>(null);
-    const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+    const [selectedFile, setSelectedFile] = useState<SelectedImageFile | null>(null);
 
     const [hasInteracted, setHasInteracted] = useState<boolean>(false);
     const [fileValidationError, setFileValidationError] = useState<string | null>(null);
@@ -240,8 +278,8 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
         if (!pickupDate.trim()) {
             errors.pickupDate = 'Tanggal pengambilan wajib dipilih.';
         } else {
-            const today = new Date();
-            const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+            const now = new Date();
+            const todayStr = getDateValue(now);
             if (pickupDate < todayStr) {
                 errors.pickupDate = 'Tanggal pengambilan tidak boleh sebelum hari ini.';
             }
@@ -249,6 +287,16 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
 
         if (!pickupTime.trim()) {
             errors.pickupTime = 'Jam pengambilan wajib dipilih.';
+        }
+
+        if (!paymentMethod) {
+            errors.paymentMethod = 'Metode pembayaran wajib dipilih.';
+        }
+
+        if (fileValidationError) {
+            errors.paymentProof = fileValidationError;
+        } else if (!selectedFile) {
+            errors.paymentProof = 'Bukti pembayaran wajib diunggah.';
         }
 
         return errors;
@@ -286,13 +334,15 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
             index - calendarOffset + 1
         )
     );
+    const calendarWeeks: Date[][] = [];
+    for (let i = 0; i < calendarDays.length; i += 7) {
+        calendarWeeks.push(calendarDays.slice(i, i + 7));
+    }
+
     const formattedPickupDate = pickupDate
-        ? new Intl.DateTimeFormat('id-ID', {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-        }).format(parseDateValue(pickupDate))
+        ? formatDateId(parseDateValue(pickupDate))
         : '';
+
     const openDatePicker = () => {
         const dateToShow = pickupDate ? parseDateValue(pickupDate) : today;
         setCalendarMonth(new Date(dateToShow.getFullYear(), dateToShow.getMonth(), 1));
@@ -310,30 +360,62 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
         return 'Pilih metode pembayaran terlebih dahulu';
     };
 
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handlePickImage = async () => {
         setHasInteracted(true);
-        if (e.target.files && e.target.files[0]) {
-            const file = e.target.files[0];
+        try {
+            const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (!permissionResult.granted) {
+                const msg = 'Izin akses galeri diperlukan untuk mengunggah bukti pembayaran.';
+                setFileValidationError(msg);
+                setValidationPopupMessage(msg);
+                return;
+            }
 
-            if (!file.type.startsWith('image/')) {
+            const result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['images'],
+                allowsEditing: false,
+                quality: 0.85,
+                base64: true,
+            });
+
+            if (result.canceled || !result.assets || result.assets.length === 0) {
+                return;
+            }
+
+            const asset = result.assets[0];
+            const mimeType = asset.mimeType || 'image/jpeg';
+
+            if (!mimeType.startsWith('image/')) {
                 const msg = 'File harus berupa gambar (JPG, PNG, atau WEBP).';
                 setFileValidationError(msg);
                 setValidationPopupMessage(msg);
-                e.target.value = '';
                 return;
             }
 
-            if (file.size > 5 * 1024 * 1024) {
+            if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
                 const msg = 'Ukuran file bukti pembayaran maksimal 5 MB.';
                 setFileValidationError(msg);
                 setValidationPopupMessage(msg);
-                e.target.value = '';
                 return;
             }
 
+            const derivedName =
+                asset.fileName ||
+                asset.uri.split('/').pop() ||
+                `bukti-transfer-${Date.now()}.jpg`;
+
             setFileValidationError(null);
-            setSelectedFile(file);
-            setPreviewUrl(URL.createObjectURL(file));
+            setSelectedFile({
+                uri: asset.uri,
+                name: derivedName,
+                mimeType,
+                base64: asset.base64,
+            });
+        } catch (err) {
+            console.error('Gagal memilih gambar:', err);
+            const msg = 'Gagal memilih gambar dari galeri. Silakan coba lagi.';
+            setFileValidationError(msg);
+            setValidationPopupMessage(msg);
         }
     };
 
@@ -341,10 +423,6 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
         setHasInteracted(true);
         setFileValidationError(null);
         setSelectedFile(null);
-        if (previewUrl) {
-            URL.revokeObjectURL(previewUrl);
-            setPreviewUrl(null);
-        }
     };
 
     const handleBack = () => {
@@ -370,7 +448,7 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
             return;
         }
 
-        if (isSubmitting) return;
+        if (isSubmitting || !selectedFile) return;
 
         setIsSubmitting(true);
 
@@ -415,14 +493,22 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
             }
 
             const fileExtension =
-                selectedFile!.name.split('.').pop()?.toLowerCase() || 'jpg';
+                selectedFile.name.split('.').pop()?.toLowerCase() || 'jpg';
 
             const filePath = `${user.id}/${Date.now()}.${fileExtension}`;
 
+            let filePayload: ArrayBuffer | Blob;
+            if (selectedFile.base64) {
+                filePayload = decode(selectedFile.base64);
+            } else {
+                const response = await fetch(selectedFile.uri);
+                filePayload = await response.arrayBuffer();
+            }
+
             const { data: uploadData, error: uploadError } = await supabase.storage
                 .from('payment-proofs')
-                .upload(filePath, selectedFile!, {
-                    contentType: selectedFile!.type || 'image/jpeg',
+                .upload(filePath, filePayload, {
+                    contentType: selectedFile.mimeType || 'image/jpeg',
                     upsert: false
                 });
 
@@ -532,1210 +618,1369 @@ export default function CheckoutPage({ onBackToCart }: { onBackToCart?: () => vo
         }
     };
 
-    const errorTextStyle: React.CSSProperties = {
-        color: '#D9385A',
-        fontSize: '11px',
-        fontWeight: 500,
-        marginTop: '5px',
-        display: 'block',
-        lineHeight: 1.4,
-        fontFamily: POPPINS_FONT,
-    };
+    const selectedTimeLabel =
+        PICKUP_TIME_OPTIONS.find((option) => option.value === pickupTime)?.label || '';
 
     return (
-        <div style={{
-            width: '100%',
-            flex: 1,
-            height: '100vh',
-            display: 'flex',
-            flexDirection: 'column',
-            backgroundColor: '#FFF8F0',
-            fontFamily: POPPINS_FONT,
-            boxSizing: 'border-box',
-            overflow: 'hidden',
-            position: 'relative'
-        }}>
-
-            {/* Header */}
-            <div style={{
-                position: 'relative',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: '60px',
-                padding: '0 16px',
-                borderBottom: '1px solid #E8A6BD',
-                backgroundColor: '#FFF8F0',
-                boxSizing: 'border-box',
-                flexShrink: 0
-            }}>
-                <button
-                    type="button"
-                    onClick={handleBack}
-                    style={{
-                        position: 'absolute',
-                        left: '16px',
-                        top: '12px',
-                        width: '36px',
-                        height: '36px',
-                        borderRadius: '50%',
-                        border: '1px solid #E8A6BD',
-                        backgroundColor: '#FFF8F0',
-                        color: '#A83F68',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '20px',
-                        paddingBottom: '2px',
-                        boxSizing: 'border-box',
-                        fontFamily: POPPINS_FONT
-                    }}
-                >
-                    &#8249;
-                </button>
-                <h1 style={{
-                    fontSize: '25px',
-                    fontFamily: "'Playfair Display', serif",
-                    fontWeight: 600,
-                    color: '#A83F68',
-                    margin: 0,
-                    letterSpacing: '-0.3px'
-                }}>
-                    Checkout
-                </h1>
-                <span style={{ fontSize: '12px', color: '#A83F68', opacity: 0.85, marginTop: '2px', fontFamily: POPPINS_FONT }}>
-                    ra_scrafts.id
-                </span>
-            </div>
-
-            {/* Scrollable Form Body */}
-            <div style={{
-                flex: 1,
-                overflowY: 'auto',
-                padding: '14px 16px 20px 16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '14px',
-                boxSizing: 'border-box',
-                fontFamily: POPPINS_FONT
-            }}>
-
-                {/* 1. Data Pemesan */}
-                <div style={{
-                    backgroundColor: '#FFFFFF',
-                    padding: '16px',
-                    borderRadius: '20px',
-                    border: visibleErrors.customer ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                    boxShadow: '0 2px 6px rgba(168, 63, 104, 0.03)'
-                }}>
-                    <h2 style={{
-                        fontSize: '15px',
-                        fontFamily: POPPINS_FONT,
-                        fontWeight: 600,
-                        color: '#A83F68',
-                        margin: '0 0 8px 0'
-                    }}>
-                        Data Pemesan
-                    </h2>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: '11px', color: '#A83F68', opacity: 0.8 }}>Nama Pemesan *</span>
-                        <span style={{
-                            backgroundColor: '#E8A6BD',
-                            color: '#FFF8F0',
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '10px',
-                            fontWeight: 600
-                        }}>
-                            Dari akun
-                        </span>
-                    </div>
-                    <p style={{ fontSize: '13px', fontWeight: 600, color: '#A83F68', margin: '3px 0 8px 0' }}>
-                        {customerName}
-                    </p>
-                    <span style={{ fontSize: '11px', color: '#A83F68', display: 'block', opacity: 0.8 }}>No. HP *</span>
-                    <p style={{ fontSize: '13px', fontWeight: 500, color: '#A83F68', margin: '3px 0 0 0' }}>
-                        {customerPhone}
-                    </p>
-                    {visibleErrors.customer && <span style={errorTextStyle}>{visibleErrors.customer}</span>}
-                </div>
-
-                {/* 2. Ringkasan Pesanan */}
-                <div style={{
-                    backgroundColor: '#FFFFFF',
-                    padding: '16px',
-                    borderRadius: '20px',
-                    border: visibleErrors.orderSummary ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                    boxShadow: '0 2px 6px rgba(168, 63, 104, 0.03)'
-                }}>
-                    <h2 style={{
-                        fontSize: '15px',
-                        fontFamily: POPPINS_FONT,
-                        fontWeight: 600,
-                        color: '#A83F68',
-                        margin: '0 0 12px 0'
-                    }}>
-                        Ringkasan Pesanan
-                    </h2>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {cartSummary.length === 0 ? (
-                            <div style={{ textAlign: 'center', padding: '16px 8px', color: '#A83F68' }}>
-                                <p style={{ fontSize: '12px', margin: 0, fontWeight: 500 }}>
-                                    Belum ada produk yang dipilih untuk checkout.
-                                </p>
-                                <button
-                                    type="button"
-                                    onClick={handleBack}
-                                    style={{
-                                        marginTop: '10px',
-                                        backgroundColor: '#A83F68',
-                                        color: '#FFF8F0',
-                                        border: 'none',
-                                        padding: '7px 16px',
-                                        borderRadius: '12px',
-                                        fontSize: '11px',
-                                        fontWeight: 600,
-                                        cursor: 'pointer',
-                                        fontFamily: POPPINS_FONT
-                                    }}
-                                >
-                                    Kembali ke Keranjang
-                                </button>
-                            </div>
-                        ) : (
-                            cartSummary.map((item: CartItem) => {
-                                const qty = item.quantity ?? item.qty ?? 1;
-                                return (
-                                    <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                        {item.image ? (
-                                            <img
-                                                src={item.image}
-                                                alt={item.name}
-                                                style={{
-                                                    width: '48px',
-                                                    height: '48px',
-                                                    objectFit: 'cover',
-                                                    borderRadius: '10px',
-                                                    flexShrink: 0,
-                                                    backgroundColor: '#F7E6E6'
-                                                }}
-                                            />
-                                        ) : (
-                                            <div style={{
-                                                width: '48px',
-                                                height: '48px',
-                                                borderRadius: '10px',
-                                                backgroundColor: '#F7E6E6',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'center',
-                                                fontSize: '18px',
-                                                flexShrink: 0
-                                            }}>🌸</div>
-                                        )}
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <h3 style={{
-                                                fontSize: '13px',
-                                                fontFamily: POPPINS_FONT,
-                                                fontWeight: 600,
-                                                color: '#A83F68',
-                                                margin: 0,
-                                                whiteSpace: 'nowrap',
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis'
-                                            }}>
-                                                {item.name}
-                                            </h3>
-                                            <p style={{ fontSize: '10px', color: '#A83F68', margin: '2px 0 0 0', opacity: 0.8 }}>
-                                                {item.variant}
-                                            </p>
-                                            <p style={{ fontSize: '11px', color: '#A83F68', margin: '2px 0 0 0' }}>
-                                                {qty}x · Rp {item.price.toLocaleString('id-ID')}
-                                            </p>
-                                        </div>
-                                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#A83F68', flexShrink: 0 }}>
-                                            Rp {(item.price * qty).toLocaleString('id-ID')}
-                                        </span>
-                                    </div>
-                                );
-                            })
-                        )}
-                    </div>
-
-                    {visibleErrors.orderSummary && (
-                        <span style={errorTextStyle}>{visibleErrors.orderSummary}</span>
-                    )}
-
-                    <div style={{
-                        borderTop: '1px solid #EED7D8',
-                        marginTop: '12px',
-                        paddingTop: '10px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center'
-                    }}>
-                        <span style={{ fontSize: '11px', color: '#A83F68', opacity: 0.8 }}>
-                            Total {totalBouquets} buket
-                        </span>
-                        <span style={{ fontSize: '16px', fontWeight: 700, color: '#A83F68' }}>
-                            Rp {totalPrice.toLocaleString('id-ID')}
-                        </span>
-                    </div>
-                </div>
-
-                {/* 3. Kartu Ucapan (Opsional) */}
-                <div style={{
-                    backgroundColor: '#FFFFFF',
-                    padding: '16px',
-                    borderRadius: '20px',
-                    border: (visibleErrors.recipientName || visibleErrors.cardMessage)
-                        ? '1px solid #D9385A'
-                        : '1px solid #E8A6BD',
-                    boxShadow: '0 2px 6px rgba(168, 63, 104, 0.03)'
-                }}>
-                    <h2 style={{
-                        fontSize: '15px',
-                        fontFamily: POPPINS_FONT,
-                        fontWeight: 600,
-                        color: '#A83F68',
-                        margin: '0 0 8px 0'
-                    }}>
-                        Kartu Ucapan (Opsional)
-                    </h2>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: '12px', color: '#A83F68', opacity: 0.85 }}>Tambah Kartu Ucapan</span>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setHasInteracted(true);
-                                setIsCardActive(!isCardActive);
-                            }}
-                            style={{
-                                border: 'none',
-                                backgroundColor: isCardActive ? '#A83F68' : '#D0C2C7',
-                                color: '#FFF8F0',
-                                padding: '3px 12px',
-                                borderRadius: '12px',
-                                fontSize: '10px',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                transition: 'background-color 0.2s ease',
-                                fontFamily: POPPINS_FONT
-                            }}
-                        >
-                            {isCardActive ? 'Aktif' : 'Nonaktif'}
-                        </button>
-                    </div>
-
-                    {isCardActive && (
-                        <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            <div>
-                                <label style={{ fontSize: '10px', color: '#A83F68', display: 'block', marginBottom: '3px', opacity: 0.8 }}>
-                                    Nama Penerima *
-                                </label>
-                                <input
-                                    type="text"
-                                    value={recipientName}
-                                    onChange={(e) => {
-                                        setHasInteracted(true);
-                                        setRecipientName(e.target.value);
-                                    }}
-                                    placeholder="Masukkan nama penerima..."
-                                    style={{
-                                        width: '100%',
-                                        padding: '8px 12px',
-                                        fontSize: '11px',
-                                        borderRadius: '10px',
-                                        border: visibleErrors.recipientName ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                                        backgroundColor: '#FFF8F0',
-                                        color: '#A83F68',
-                                        boxSizing: 'border-box',
-                                        outline: 'none',
-                                        fontFamily: POPPINS_FONT
-                                    }}
-                                />
-                                {visibleErrors.recipientName && (
-                                    <span style={errorTextStyle}>{visibleErrors.recipientName}</span>
-                                )}
-                            </div>
-                            <div>
-                                <label style={{ fontSize: '10px', color: '#A83F68', display: 'block', marginBottom: '3px', opacity: 0.8 }}>
-                                    Pesan Ucapan *
-                                </label>
-                                <textarea
-                                    rows={2}
-                                    value={cardMessage}
-                                    onChange={(e) => {
-                                        setHasInteracted(true);
-                                        setCardMessage(e.target.value);
-                                    }}
-                                    placeholder="Tulis ucapan manis di sini..."
-                                    style={{
-                                        width: '100%',
-                                        padding: '8px 12px',
-                                        fontSize: '11px',
-                                        borderRadius: '10px',
-                                        border: visibleErrors.cardMessage ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                                        backgroundColor: '#FFF8F0',
-                                        color: '#A83F68',
-                                        resize: 'none',
-                                        boxSizing: 'border-box',
-                                        outline: 'none',
-                                        fontFamily: POPPINS_FONT
-                                    }}
-                                />
-                                {visibleErrors.cardMessage && (
-                                    <span style={errorTextStyle}>{visibleErrors.cardMessage}</span>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </div>
-
-                {/* 4. Jadwal Pengambilan di Toko */}
-                <div style={{
-                    backgroundColor: '#FFFFFF',
-                    padding: '16px',
-                    borderRadius: '20px',
-                    border: (visibleErrors.pickupDate || visibleErrors.pickupTime)
-                        ? '1px solid #D9385A'
-                        : '1px solid #E8A6BD',
-                    boxShadow: '0 2px 6px rgba(168, 63, 104, 0.03)'
-                }}>
-                    <h2 style={{
-                        fontSize: '15px',
-                        fontFamily: POPPINS_FONT,
-                        fontWeight: 600,
-                        color: '#A83F68',
-                        margin: '0 0 10px 0'
-                    }}>
-                        Jadwal Pengambilan di Toko
-                    </h2>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                        <div>
-                            <label style={{ fontSize: '10px', color: '#A83F68', display: 'block', marginBottom: '3px', opacity: 0.8 }}>
-                                Tanggal Pengambilan *
-                            </label>
-                            <button
-                                type="button"
-                                aria-label={pickupDate
-                                    ? `Tanggal pengambilan: ${formattedPickupDate}`
-                                    : 'Pilih tanggal pengambilan'}
-                                onClick={openDatePicker}
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    width: '100%',
-                                    height: '34px',
-                                    border: visibleErrors.pickupDate ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                                    padding: '0 10px',
-                                    borderRadius: '10px',
-                                    fontSize: '11px',
-                                    color: pickupDate ? '#A83F68' : '#A83F6880',
-                                    backgroundColor: '#FFF8F0',
-                                    boxSizing: 'border-box',
-                                    textAlign: 'left',
-                                    fontFamily: POPPINS_FONT,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                <span>{formattedPickupDate || 'Pilih tanggal'}</span>
-                                <span aria-hidden="true" style={{ color: '#A83F68', fontSize: '23px', lineHeight: 1 }}>▦</span>
-                            </button>
-                            {visibleErrors.pickupDate && (
-                                <span style={errorTextStyle}>{visibleErrors.pickupDate}</span>
-                            )}
-                        </div>
-                        <div>
-                            <label style={{ fontSize: '10px', color: '#A83F68', display: 'block', marginBottom: '3px', opacity: 0.8 }}>
-                                Jam Pengambilan *
-                            </label>
-                            <div
-                                onBlur={(event) => {
-                                    if (
-                                        !(event.relatedTarget instanceof HTMLElement) ||
-                                        !event.currentTarget.contains(event.relatedTarget)
-                                    ) {
-                                        setShowPickupTimeOptions(false);
-                                    }
-                                }}
-                                style={{
-                                    position: 'relative',
-                                    zIndex: showPickupTimeOptions ? 20 : 1,
-                                }}
-                            >
-                                <button
-                                    type="button"
-                                    aria-label={pickupTime
-                                        ? `Jam pengambilan: ${PICKUP_TIME_OPTIONS.find((option) => option.value === pickupTime)?.label}`
-                                        : 'Pilih jam pengambilan'}
-                                    aria-haspopup="listbox"
-                                    aria-expanded={showPickupTimeOptions}
-                                    onClick={() => setShowPickupTimeOptions((isOpen) => !isOpen)}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        width: '100%',
-                                        height: '34px',
-                                        border: visibleErrors.pickupTime ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                                        padding: '0 10px',
-                                        borderRadius: '10px',
-                                        fontSize: '11px',
-                                        color: pickupTime ? '#A83F68' : '#A83F6880',
-                                        backgroundColor: '#FFF8F0',
-                                        boxSizing: 'border-box',
-                                        textAlign: 'left',
-                                        fontFamily: POPPINS_FONT,
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    <span>
-                                        {PICKUP_TIME_OPTIONS.find((option) => option.value === pickupTime)?.label || 'Pilih jam'}
-                                    </span>
-                                    <ChevronDown
-                                        size={16}
-                                        strokeWidth={2.5}
-                                        style={{
-                                            flexShrink: 0,
-                                            transform: showPickupTimeOptions ? 'rotate(180deg)' : 'none',
-                                        }}
-                                    />
-                                </button>
-                                {showPickupTimeOptions && (
-                                    <div
-                                        role="listbox"
-                                        aria-label="Pilihan jam pengambilan"
-                                        style={{
-                                            position: 'absolute',
-                                            bottom: 'calc(100% + 6px)',
-                                            left: 0,
-                                            width: '100%',
-                                            border: '1px solid #E8A6BD',
-                                            borderRadius: '12px',
-                                            backgroundColor: '#FFF8F0',
-                                            boxShadow: '0 8px 20px rgba(90, 35, 57, 0.18)',
-                                            boxSizing: 'border-box',
-                                            overflow: 'hidden',
-                                        }}
-                                    >
-                                        <ScrollView
-                                            style={{ height: 180 }}
-                                            nestedScrollEnabled
-                                            showsVerticalScrollIndicator
-                                            keyboardShouldPersistTaps="handled"
-                                        >
-                                            {PICKUP_TIME_OPTIONS.map(({ value, label }) => {
-                                                const isSelected = pickupTime === value;
-                                                return (
-                                                    <button
-                                                        key={value}
-                                                        type="button"
-                                                        role="option"
-                                                        aria-selected={isSelected}
-                                                        onClick={() => {
-                                                            setHasInteracted(true);
-                                                            setPickupTime(value);
-                                                            setShowPickupTimeOptions(false);
-                                                        }}
-                                                        style={{
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            width: '100%',
-                                                            minHeight: '34px',
-                                                            padding: '0 12px',
-                                                            border: 'none',
-                                                            borderBottom: '1px solid #F0DCE2',
-                                                            backgroundColor: isSelected ? '#F7E6E6' : 'transparent',
-                                                            color: '#A83F68',
-                                                            fontSize: '12px',
-                                                            textAlign: 'left',
-                                                            fontFamily: POPPINS_FONT,
-                                                            cursor: 'pointer',
-                                                        }}
-                                                    >
-                                                        {label}
-                                                    </button>
-                                                );
-                                            })}
-                                        </ScrollView>
-                                    </div>
-                                )}
-                            </div>
-                            {visibleErrors.pickupTime && (
-                                <span style={errorTextStyle}>{visibleErrors.pickupTime}</span>
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                {/* 5. Metode Pembayaran */}
-                <div style={{
-                    backgroundColor: '#FFFFFF',
-                    padding: '16px',
-                    borderRadius: '20px',
-                    border: visibleErrors.paymentMethod ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                    boxShadow: '0 2px 6px rgba(168, 63, 104, 0.03)'
-                }}>
-                    <h2 style={{
-                        fontSize: '15px',
-                        fontFamily: POPPINS_FONT,
-                        fontWeight: 600,
-                        color: '#A83F68',
-                        margin: '0 0 10px 0'
-                    }}>
-                        Metode Pembayaran (Transfer Manual) *
-                    </h2>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {(['DANA', 'GoPay', 'SeaBank'] as const).map((method) => {
-                            const isSelected = paymentMethod === method;
-                            return (
-                                <div
-                                    key={method}
-                                    onClick={() => {
-                                        setHasInteracted(true);
-                                        setPaymentMethod(method);
-                                    }}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '10px',
-                                        padding: '10px 14px',
-                                        borderRadius: '12px',
-                                        border: isSelected ? '1px solid #A83F68' : '1px solid #E8A6BD',
-                                        backgroundColor: isSelected ? '#F7E6E6' : '#FFFFFF',
-                                        cursor: 'pointer',
-                                        transition: 'all 0.2s ease'
-                                    }}
-                                >
-                                    <div style={{
-                                        width: '16px',
-                                        height: '16px',
-                                        borderRadius: '50%',
-                                        border: isSelected ? '2px solid #A83F68' : '2px solid #C4B5BC',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        boxSizing: 'border-box',
-                                        flexShrink: 0
-                                    }}>
-                                        {isSelected && (
-                                            <div style={{
-                                                width: '8px',
-                                                height: '8px',
-                                                borderRadius: '50%',
-                                                backgroundColor: '#A83F68'
-                                            }} />
-                                        )}
-                                    </div>
-                                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#A83F68' }}>
-                                        {method}
-                                    </span>
-                                </div>
-                            );
-                        })}
-                    </div>
-
-                    {visibleErrors.paymentMethod && (
-                        <span style={errorTextStyle}>{visibleErrors.paymentMethod}</span>
-                    )}
-
-                    <div style={{ marginTop: '12px' }}>
-                        <span style={{ fontSize: '11px', color: '#A83F68', display: 'block', marginBottom: '4px', opacity: 0.8 }}>
-                            Nomor tujuan {paymentMethod ? `(${paymentMethod})` : ''}
-                        </span>
-                        <div style={{
-                            border: '1px solid #E8A6BD',
-                            padding: '10px 14px',
-                            borderRadius: '12px',
-                            backgroundColor: '#FFF8F0'
-                        }}>
-                            <span style={{ fontWeight: 600, color: '#A83F68', fontSize: '13px', display: 'block' }}>
-                                {getPaymentDestinationNumber()}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 6. Unggah Bukti Pembayaran */}
-                <div style={{
-                    backgroundColor: '#FFFFFF',
-                    padding: '16px',
-                    borderRadius: '20px',
-                    border: visibleErrors.paymentProof ? '1px solid #D9385A' : '1px solid #E8A6BD',
-                    boxShadow: '0 2px 6px rgba(168, 63, 104, 0.03)'
-                }}>
-                    <h2 style={{
-                        fontSize: '15px',
-                        fontFamily: POPPINS_FONT,
-                        fontWeight: 600,
-                        color: '#A83F68',
-                        margin: '0 0 10px 0'
-                    }}>
-                        Unggah Bukti Pembayaran *
-                    </h2>
-                    <div style={{
-                        border: visibleErrors.paymentProof ? '1.5px dashed #D9385A' : '1.5px dashed #A83F68',
-                        padding: '16px',
-                        borderRadius: '16px',
-                        textAlign: 'center',
-                        backgroundColor: '#FFFFFF'
-                    }}>
-                        <div style={{
-                            width: '38px',
-                            height: '38px',
-                            borderRadius: '50%',
-                            backgroundColor: '#F7E6E6',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 8px auto',
-                            color: '#A83F68'
-                        }}>
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#A83F68" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                <polyline points="17 8 12 3 7 8"></polyline>
-                                <line x1="12" y1="3" x2="12" y2="15"></line>
-                            </svg>
-                        </div>
-
-                        <label style={{
-                            display: 'inline-block',
-                            backgroundColor: '#A83F68',
-                            color: '#FFF8F0',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            padding: '7px 20px',
-                            borderRadius: '10px',
-                            cursor: 'pointer',
-                            boxShadow: '0 2px 6px rgba(168, 63, 104, 0.2)',
-                            fontFamily: POPPINS_FONT
-                        }}>
-                            Pilih Gambar
-                            <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleFileChange}
-                                style={{ display: 'none' }}
-                            />
-                        </label>
-
-                        <div style={{
-                            border: '1px dashed #E8A6BD',
-                            borderRadius: '12px',
-                            padding: '12px',
-                            backgroundColor: '#F7E6E6',
-                            marginTop: '12px',
-                            minHeight: '65px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            {previewUrl ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
-                                    <img
-                                        src={previewUrl}
-                                        alt="Bukti Transfer"
-                                        style={{ maxHeight: '90px', maxWidth: '100%', borderRadius: '8px', objectFit: 'contain' }}
-                                    />
-                                    <span style={{ fontSize: '10px', color: '#A83F68', fontWeight: 600 }}>
-                                        {selectedFile?.name}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={handleRemoveFile}
-                                        style={{
-                                            border: 'none',
-                                            background: 'none',
-                                            color: '#A83F68',
-                                            fontSize: '10px',
-                                            textDecoration: 'underline',
-                                            cursor: 'pointer',
-                                            fontFamily: POPPINS_FONT
-                                        }}
-                                    >
-                                        Hapus gambar
-                                    </button>
-                                </div>
-                            ) : (
-                                <span style={{ fontSize: '11px', color: '#A83F68', opacity: 0.6 }}>
-                                    Belum ada gambar terpilih
-                                </span>
-                            )}
-                        </div>
-
-                        <p style={{ fontSize: '10px', color: '#A83F68', margin: '8px 0 0 0', opacity: 0.8 }}>
-                            Pastikan nominal dan bukti transfer terlihat jelas.
-                        </p>
-                    </div>
-
-                    {visibleErrors.paymentProof && (
-                        <span style={errorTextStyle}>{visibleErrors.paymentProof}</span>
-                    )}
-                </div>
-
-            </div>
-
-            {/* Bottom Sticky Footer */}
-            <div style={{
-                backgroundColor: '#FFF8F0',
-                borderTop: '1px solid #EED7D8',
-                padding: '12px 20px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                boxSizing: 'border-box',
-                flexShrink: 0,
-                fontFamily: POPPINS_FONT
-            }}>
-                <div>
-                    <span style={{ fontSize: '10px', color: '#A83F68', display: 'block', opacity: 0.85 }}>
-                        Total Pembayaran
-                    </span>
-                    <span style={{ fontSize: '18px', fontWeight: 700, color: '#A83F68', display: 'block', marginTop: '1px' }}>
-                        Rp {totalPrice.toLocaleString('id-ID')}
-                    </span>
-                </div>
-
-                <button
-                    type="button"
-                    onClick={handleSubmitOrder}
-                    disabled={isSubmitting}
-                    style={{
-                        backgroundColor: '#A83F68',
-                        color: '#FFF8F0',
-                        border: 'none',
-                        padding: '12px 26px',
-                        borderRadius: '14px',
-                        fontWeight: 600,
-                        fontSize: '13px',
-                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
-                        opacity: isSubmitting ? 0.7 : 1,
-                        boxShadow: '0 4px 12px rgba(168, 63, 104, 0.3)',
-                        transition: 'transform 0.1s ease',
-                        fontFamily: POPPINS_FONT
-                    }}
-                >
-                    {isSubmitting ? 'Menyimpan Pesanan...' : 'Buat Pesanan'}
-                </button>
-            </div>
-
-            {/* Validation Popup Modal */}
-            {validationPopupMessage && (
-                <div style={{
-                    position: 'absolute',
-                    inset: 0,
-                    backgroundColor: 'rgba(0,0,0,0.45)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '20px',
-                    zIndex: 98,
-                    backdropFilter: 'blur(2px)',
-                    fontFamily: POPPINS_FONT
-                }}>
-                    <div style={{
-                        backgroundColor: '#FFF8F0',
-                        borderRadius: '22px',
-                        padding: '22px 20px',
-                        width: '100%',
-                        maxWidth: '330px',
-                        textAlign: 'center',
-                        boxShadow: '0 10px 28px rgba(168, 63, 104, 0.25)',
-                        border: '1px solid #E8A6BD',
-                        boxSizing: 'border-box'
-                    }}>
-                        <div style={{
-                            width: '50px',
-                            height: '50px',
-                            borderRadius: '50%',
-                            backgroundColor: '#FDECEF',
-                            border: '1.5px solid #E8A6BD',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 12px auto',
-                            fontSize: '22px',
-                            color: '#D9385A',
-                            fontWeight: 700
-                        }}>
-                            !
-                        </div>
-                        <h3 style={{
-                            fontFamily: POPPINS_FONT,
-                            fontSize: '18px',
-                            fontWeight: 700,
-                            color: '#A83F68',
-                            margin: '0 0 8px 0'
-                        }}>
-                            Data Belum Lengkap
-                        </h3>
-                        <p style={{
-                            fontSize: '12px',
-                            color: '#49343C',
-                            lineHeight: 1.5,
-                            margin: '0 0 16px 0'
-                        }}>
-                            {validationPopupMessage}
-                        </p>
-                        <button
-                            type="button"
-                            onClick={() => setValidationPopupMessage(null)}
-                            style={{
-                                width: '100%',
-                                backgroundColor: '#A83F68',
-                                color: '#FFF8F0',
-                                border: 'none',
-                                padding: '10px 16px',
-                                borderRadius: '12px',
-                                fontWeight: 600,
-                                fontSize: '12px',
-                                cursor: 'pointer',
-                                fontFamily: POPPINS_FONT
-                            }}
-                        >
-                            Oke, Lengkapi
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {showDatePicker && (
-                <div
-                    onClick={() => setShowDatePicker(false)}
-                    style={{
-                        position: 'absolute',
-                        inset: 0,
-                        zIndex: 97,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: '20px',
-                        backgroundColor: 'rgba(42, 24, 31, 0.42)',
-                        backdropFilter: 'blur(2px)',
-                        fontFamily: POPPINS_FONT,
-                    }}
-                >
-                    <div
-                        role="dialog"
-                        aria-modal="true"
-                        aria-label="Pilih tanggal pengambilan"
-                        onClick={(event) => event.stopPropagation()}
-                        style={{
-                            width: '100%',
-                            maxWidth: '340px',
-                            padding: '18px',
-                            border: '1px solid #E8A6BD',
-                            borderRadius: '20px',
-                            backgroundColor: '#FFF8F0',
-                            boxShadow: '0 12px 32px rgba(90, 35, 57, 0.24)',
-                            boxSizing: 'border-box',
-                        }}
+        <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+            <KeyboardAvoidingView
+                style={styles.container}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+                {/* Header */}
+                <View style={styles.header}>
+                    <TouchableOpacity
+                        onPress={handleBack}
+                        activeOpacity={0.7}
+                        style={styles.backButton}
+                        accessibilityLabel="Kembali"
                     >
-                        <div style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            marginBottom: '14px',
-                        }}>
-                            <div>
-                                <div style={{ color: '#A83F68', fontSize: '10px', opacity: 0.75 }}>
-                                    TANGGAL PENGAMBILAN
-                                </div>
-                                <div style={{
-                                    color: '#71324D',
-                                    fontSize: '16px',
-                                    fontWeight: 600,
-                                    marginTop: '2px',
-                                }}>
-                                    {new Intl.DateTimeFormat('id-ID', {
-                                        month: 'long',
-                                        year: 'numeric',
-                                    }).format(calendarMonth)}
-                                </div>
-                            </div>
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                                <button
-                                    type="button"
-                                    aria-label="Bulan sebelumnya"
-                                    onClick={() => setCalendarMonth(new Date(
-                                        calendarMonth.getFullYear(),
-                                        calendarMonth.getMonth() - 1,
-                                        1
-                                    ))}
-                                    style={{
-                                        width: '34px',
-                                        height: '34px',
-                                        border: '1px solid #E8A6BD',
-                                        borderRadius: '10px',
-                                        backgroundColor: '#FFFFFF',
-                                        color: '#A83F68',
-                                        fontSize: '20px',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    ‹
-                                </button>
-                                <button
-                                    type="button"
-                                    aria-label="Bulan berikutnya"
-                                    onClick={() => setCalendarMonth(new Date(
-                                        calendarMonth.getFullYear(),
-                                        calendarMonth.getMonth() + 1,
-                                        1
-                                    ))}
-                                    style={{
-                                        width: '34px',
-                                        height: '34px',
-                                        border: '1px solid #E8A6BD',
-                                        borderRadius: '10px',
-                                        backgroundColor: '#FFFFFF',
-                                        color: '#A83F68',
-                                        fontSize: '20px',
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    ›
-                                </button>
-                            </div>
-                        </div>
+                        <ChevronLeft size={20} color="#A83F68" />
+                    </TouchableOpacity>
+                    <Text style={styles.headerTitle}>Checkout</Text>
+                    <Text style={styles.headerSubtitle}>ra_scrafts.id</Text>
+                </View>
 
-                        <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-                            gap: '4px',
-                            textAlign: 'center',
-                        }}>
-                            {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
-                                <div key={day} style={{
-                                    padding: '7px 0',
-                                    color: '#A83F68',
-                                    fontSize: '10px',
-                                    fontWeight: 600,
-                                }}>
-                                    {day}
-                                </div>
-                            ))}
-                            {calendarDays.map((date) => {
-                                const dateValue = getDateValue(date);
-                                const isSelected = dateValue === pickupDate;
-                                const isOutsideMonth = date.getMonth() !== calendarMonth.getMonth();
+                {/* Scrollable Form Body */}
+                <ScrollView
+                    style={styles.scrollView}
+                    contentContainerStyle={styles.scrollContent}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    {/* 1. Data Pemesan */}
+                    <View style={[styles.card, visibleErrors.customer && styles.cardError]}>
+                        <Text style={styles.cardTitle}>Data Pemesan</Text>
+                        <View style={styles.rowBetween}>
+                            <Text style={styles.labelMuted}>Nama Pemesan *</Text>
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>Dari akun</Text>
+                            </View>
+                        </View>
+                        <Text style={styles.customerNameText}>{customerName}</Text>
+                        <Text style={styles.labelMuted}>No. HP *</Text>
+                        <Text style={styles.customerPhoneText}>{customerPhone}</Text>
+                        {visibleErrors.customer ? (
+                            <Text style={styles.errorText}>{visibleErrors.customer}</Text>
+                        ) : null}
+                    </View>
 
-                                return (
-                                    <button
-                                        key={dateValue}
-                                        type="button"
-                                        aria-label={new Intl.DateTimeFormat('id-ID', {
-                                            day: 'numeric',
-                                            month: 'long',
-                                            year: 'numeric',
-                                        }).format(date)}
-                                        aria-pressed={isSelected}
-                                        onClick={() => {
-                                            setHasInteracted(true);
-                                            setPickupDate(dateValue);
-                                            setShowDatePicker(false);
-                                        }}
-                                        style={{
-                                            width: '100%',
-                                            aspectRatio: '1',
-                                            minHeight: '34px',
-                                            padding: 0,
-                                            border: isSelected ? '1px solid #A83F68' : '1px solid transparent',
-                                            borderRadius: '11px',
-                                            backgroundColor: isSelected ? '#A83F68' : 'transparent',
-                                            color: isSelected
-                                                ? '#FFFFFF'
-                                                : isOutsideMonth
-                                                    ? '#C39AA9'
-                                                    : '#49343C',
-                                            fontSize: '12px',
-                                            fontWeight: isSelected ? 600 : 400,
-                                            cursor: 'pointer',
-                                            fontFamily: POPPINS_FONT,
-                                        }}
+                    {/* 2. Ringkasan Pesanan */}
+                    <View style={[styles.card, visibleErrors.orderSummary && styles.cardError]}>
+                        <Text style={[styles.cardTitle, { marginBottom: 12 }]}>
+                            Ringkasan Pesanan
+                        </Text>
+                        <View style={styles.itemList}>
+                            {cartSummary.length === 0 ? (
+                                <View style={styles.emptyCartBox}>
+                                    <Text style={styles.emptyCartText}>
+                                        Belum ada produk yang dipilih untuk checkout.
+                                    </Text>
+                                    <TouchableOpacity
+                                        onPress={handleBack}
+                                        activeOpacity={0.8}
+                                        style={styles.emptyCartButton}
                                     >
-                                        {date.getDate()}
-                                    </button>
+                                        <Text style={styles.emptyCartButtonText}>
+                                            Kembali ke Keranjang
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            ) : (
+                                cartSummary.map((item: CartItem) => {
+                                    const qty = item.quantity ?? item.qty ?? 1;
+                                    return (
+                                        <View key={item.id} style={styles.orderItemRow}>
+                                            {item.image ? (
+                                                <Image
+                                                    source={{ uri: item.image }}
+                                                    style={styles.orderItemImage}
+                                                    resizeMode="cover"
+                                                />
+                                            ) : (
+                                                <View style={styles.orderItemPlaceholder}>
+                                                    <Text style={{ fontSize: 18 }}>🌸</Text>
+                                                </View>
+                                            )}
+                                            <View style={styles.orderItemInfo}>
+                                                <Text style={styles.orderItemName} numberOfLines={1}>
+                                                    {item.name}
+                                                </Text>
+                                                {item.variant ? (
+                                                    <Text style={styles.orderItemVariant}>
+                                                        {item.variant}
+                                                    </Text>
+                                                ) : null}
+                                                <Text style={styles.orderItemPriceUnit}>
+                                                    {qty}x · Rp {item.price.toLocaleString('id-ID')}
+                                                </Text>
+                                            </View>
+                                            <Text style={styles.orderItemTotal}>
+                                                Rp {(item.price * qty).toLocaleString('id-ID')}
+                                            </Text>
+                                        </View>
+                                    );
+                                })
+                            )}
+                        </View>
+
+                        {visibleErrors.orderSummary ? (
+                            <Text style={styles.errorText}>{visibleErrors.orderSummary}</Text>
+                        ) : null}
+
+                        <View style={styles.summaryFooter}>
+                            <Text style={styles.summaryCount}>
+                                Total {totalBouquets} buket
+                            </Text>
+                            <Text style={styles.summaryPrice}>
+                                Rp {totalPrice.toLocaleString('id-ID')}
+                            </Text>
+                        </View>
+                    </View>
+
+                    {/* 3. Kartu Ucapan (Opsional) */}
+                    <View
+                        style={[
+                            styles.card,
+                            (visibleErrors.recipientName || visibleErrors.cardMessage) &&
+                                styles.cardError,
+                        ]}
+                    >
+                        <Text style={styles.cardTitle}>Kartu Ucapan (Opsional)</Text>
+                        <View style={styles.rowBetween}>
+                            <Text style={styles.toggleLabel}>Tambah Kartu Ucapan</Text>
+                            <TouchableOpacity
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                    setHasInteracted(true);
+                                    setIsCardActive(!isCardActive);
+                                }}
+                                style={[
+                                    styles.togglePill,
+                                    isCardActive ? styles.togglePillActive : styles.togglePillInactive,
+                                ]}
+                            >
+                                <Text style={styles.togglePillText}>
+                                    {isCardActive ? 'Aktif' : 'Nonaktif'}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+
+                        {isCardActive ? (
+                            <View style={styles.cardInputsWrapper}>
+                                <View>
+                                    <Text style={styles.inputLabel}>Nama Penerima *</Text>
+                                    <TextInput
+                                        value={recipientName}
+                                        onChangeText={(text) => {
+                                            setHasInteracted(true);
+                                            setRecipientName(text);
+                                        }}
+                                        placeholder="Masukkan nama penerima..."
+                                        placeholderTextColor="#A83F6880"
+                                        style={[
+                                            styles.textInput,
+                                            visibleErrors.recipientName && styles.inputError,
+                                        ]}
+                                    />
+                                    {visibleErrors.recipientName ? (
+                                        <Text style={styles.errorText}>
+                                            {visibleErrors.recipientName}
+                                        </Text>
+                                    ) : null}
+                                </View>
+
+                                <View>
+                                    <Text style={styles.inputLabel}>Pesan Ucapan *</Text>
+                                    <TextInput
+                                        value={cardMessage}
+                                        onChangeText={(text) => {
+                                            setHasInteracted(true);
+                                            setCardMessage(text);
+                                        }}
+                                        placeholder="Tulis ucapan manis di sini..."
+                                        placeholderTextColor="#A83F6880"
+                                        multiline
+                                        numberOfLines={3}
+                                        textAlignVertical="top"
+                                        style={[
+                                            styles.textInput,
+                                            styles.textArea,
+                                            visibleErrors.cardMessage && styles.inputError,
+                                        ]}
+                                    />
+                                    {visibleErrors.cardMessage ? (
+                                        <Text style={styles.errorText}>
+                                            {visibleErrors.cardMessage}
+                                        </Text>
+                                    ) : null}
+                                </View>
+                            </View>
+                        ) : null}
+                    </View>
+
+                    {/* 4. Jadwal Pengambilan di Toko */}
+                    <View
+                        style={[
+                            styles.card,
+                            (visibleErrors.pickupDate || visibleErrors.pickupTime) &&
+                                styles.cardError,
+                        ]}
+                    >
+                        <Text style={[styles.cardTitle, { marginBottom: 10 }]}>
+                            Jadwal Pengambilan di Toko
+                        </Text>
+                        <View style={styles.scheduleGrid}>
+                            <View style={styles.scheduleCol}>
+                                <Text style={styles.inputLabel}>Tanggal Pengambilan *</Text>
+                                <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={openDatePicker}
+                                    style={[
+                                        styles.pickerButton,
+                                        visibleErrors.pickupDate && styles.inputError,
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.pickerButtonText,
+                                            !pickupDate && styles.pickerPlaceholder,
+                                        ]}
+                                        numberOfLines={1}
+                                    >
+                                        {formattedPickupDate || 'Pilih tanggal'}
+                                    </Text>
+                                    <Calendar size={15} color="#A83F68" />
+                                </TouchableOpacity>
+                                {visibleErrors.pickupDate ? (
+                                    <Text style={styles.errorText}>
+                                        {visibleErrors.pickupDate}
+                                    </Text>
+                                ) : null}
+                            </View>
+
+                            <View style={styles.scheduleCol}>
+                                <Text style={styles.inputLabel}>Jam Pengambilan *</Text>
+                                <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    onPress={() => setShowPickupTimeOptions(true)}
+                                    style={[
+                                        styles.pickerButton,
+                                        visibleErrors.pickupTime && styles.inputError,
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.pickerButtonText,
+                                            !pickupTime && styles.pickerPlaceholder,
+                                        ]}
+                                        numberOfLines={1}
+                                    >
+                                        {selectedTimeLabel || 'Pilih jam'}
+                                    </Text>
+                                    <ChevronDown size={16} color="#A83F68" />
+                                </TouchableOpacity>
+                                {visibleErrors.pickupTime ? (
+                                    <Text style={styles.errorText}>
+                                        {visibleErrors.pickupTime}
+                                    </Text>
+                                ) : null}
+                            </View>
+                        </View>
+                    </View>
+
+                    {/* 5. Metode Pembayaran */}
+                    <View style={[styles.card, visibleErrors.paymentMethod && styles.cardError]}>
+                        <Text style={[styles.cardTitle, { marginBottom: 10 }]}>
+                            Metode Pembayaran (Transfer Manual) *
+                        </Text>
+                        <View style={styles.paymentList}>
+                            {(['DANA', 'GoPay', 'SeaBank'] as const).map((method) => {
+                                const isSelected = paymentMethod === method;
+                                return (
+                                    <TouchableOpacity
+                                        key={method}
+                                        activeOpacity={0.8}
+                                        onPress={() => {
+                                            setHasInteracted(true);
+                                            setPaymentMethod(method);
+                                        }}
+                                        style={[
+                                            styles.paymentOption,
+                                            isSelected && styles.paymentOptionSelected,
+                                        ]}
+                                    >
+                                        <View
+                                            style={[
+                                                styles.radioOuter,
+                                                isSelected && styles.radioOuterSelected,
+                                            ]}
+                                        >
+                                            {isSelected ? <View style={styles.radioInner} /> : null}
+                                        </View>
+                                        <Text style={styles.paymentOptionText}>{method}</Text>
+                                    </TouchableOpacity>
                                 );
                             })}
-                        </div>
+                        </View>
 
-                        <div style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            borderTop: '1px solid #F0DCE2',
-                            marginTop: '12px',
-                            paddingTop: '10px',
-                        }}>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setPickupDate('');
-                                    setShowDatePicker(false);
-                                }}
-                                style={{
-                                    border: 'none',
-                                    padding: '6px 2px',
-                                    backgroundColor: 'transparent',
-                                    color: '#A83F68',
-                                    fontSize: '11px',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    fontFamily: POPPINS_FONT,
-                                }}
-                            >
-                                Hapus tanggal
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setHasInteracted(true);
-                                    setPickupDate(getDateValue(today));
-                                    setShowDatePicker(false);
-                                }}
-                                style={{
-                                    border: 'none',
-                                    padding: '6px 2px',
-                                    backgroundColor: 'transparent',
-                                    color: '#A83F68',
-                                    fontSize: '11px',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    fontFamily: POPPINS_FONT,
-                                }}
-                            >
-                                Hari ini
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+                        {visibleErrors.paymentMethod ? (
+                            <Text style={styles.errorText}>{visibleErrors.paymentMethod}</Text>
+                        ) : null}
 
-            {/* Success Popup Modal */}
-            {showSuccessModal && (
-                <div style={{
-                    position: 'absolute',
-                    inset: 0,
-                    backgroundColor: 'rgba(0,0,0,0.5)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '20px',
-                    zIndex: 99,
-                    backdropFilter: 'blur(3px)',
-                    fontFamily: POPPINS_FONT
-                }}>
-                    <div style={{
-                        backgroundColor: '#FFF8F0',
-                        borderRadius: '24px',
-                        padding: '24px 20px',
-                        width: '100%',
-                        maxWidth: '340px',
-                        textAlign: 'center',
-                        boxShadow: '0 10px 30px rgba(168, 63, 104, 0.25)',
-                        border: '1px solid #E8A6BD',
-                        boxSizing: 'border-box'
-                    }}>
-                        <div style={{
-                            width: '56px',
-                            height: '56px',
-                            borderRadius: '50%',
-                            backgroundColor: '#F7E6E6',
-                            border: '2px solid #E8A6BD',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 14px auto',
-                            fontSize: '26px'
-                        }}>
-                            🌸
-                        </div>
-                        <h3 style={{
-                            fontFamily: POPPINS_FONT,
-                            fontSize: '20px',
-                            fontWeight: 700,
-                            color: '#A83F68',
-                            margin: 0
-                        }}>
-                            Pesanan Berhasil!
-                        </h3>
-                        <p style={{
-                            fontSize: '12px',
-                            fontWeight: 600,
-                            color: '#A83F68',
-                            marginTop: '4px',
-                            marginBottom: '10px'
-                        }}>
-                            {orderNumber}
-                        </p>
-                        <p style={{
-                            fontSize: '12px',
-                            color: '#A83F68',
-                            lineHeight: 1.5,
-                            margin: '0 0 18px 0',
-                            opacity: 0.85
-                        }}>
-                            Terima kasih, <strong>{recipientName || customerName || 'Pelanggan'}</strong>. Admin kami akan segera memverifikasi bukti pembayaran Anda.
-                        </p>
+                        <View style={styles.destinationWrapper}>
+                            <Text style={styles.destinationLabel}>
+                                Nomor tujuan {paymentMethod ? `(${paymentMethod})` : ''}
+                            </Text>
+                            <View style={styles.destinationBox}>
+                                <Text style={styles.destinationNumber}>
+                                    {getPaymentDestinationNumber()}
+                                </Text>
+                            </View>
+                        </View>
+                    </View>
 
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setShowSuccessModal(false);
-                                    try {
-                                        router.replace('/user/pesanan' as any);
-                                    } catch {
-                                        // fallback
-                                    }
-                                }}
-                                style={{
-                                    backgroundColor: '#A83F68',
-                                    color: '#FFF8F0',
-                                    border: 'none',
-                                    padding: '11px',
-                                    borderRadius: '12px',
-                                    fontWeight: 600,
-                                    fontSize: '12px',
-                                    cursor: 'pointer',
-                                    fontFamily: POPPINS_FONT
-                                }}
+                    {/* 6. Unggah Bukti Pembayaran */}
+                    <View style={[styles.card, visibleErrors.paymentProof && styles.cardError]}>
+                        <Text style={[styles.cardTitle, { marginBottom: 10 }]}>
+                            Unggah Bukti Pembayaran *
+                        </Text>
+                        <View
+                            style={[
+                                styles.uploadOuterBox,
+                                visibleErrors.paymentProof && styles.uploadOuterBoxError,
+                            ]}
+                        >
+                            <View style={styles.uploadIconCircle}>
+                                <Upload size={20} color="#A83F68" />
+                            </View>
+
+                            <TouchableOpacity
+                                activeOpacity={0.8}
+                                onPress={handlePickImage}
+                                style={styles.pickImageButton}
                             >
-                                Lihat Status Pesanan
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setShowSuccessModal(false);
-                                    try {
-                                        router.replace('/user/Katalog' as any);
-                                    } catch {
-                                        // fallback
-                                    }
-                                }}
-                                style={{
-                                    backgroundColor: 'transparent',
-                                    color: '#A83F68',
-                                    border: '1px solid #E8A6BD',
-                                    padding: '10px',
-                                    borderRadius: '12px',
-                                    fontWeight: 600,
-                                    fontSize: '12px',
-                                    cursor: 'pointer',
-                                    fontFamily: POPPINS_FONT
-                                }}
+                                <Text style={styles.pickImageButtonText}>Pilih Gambar</Text>
+                            </TouchableOpacity>
+
+                            <View style={styles.previewBox}>
+                                {selectedFile ? (
+                                    <View style={styles.previewContent}>
+                                        <Image
+                                            source={{ uri: selectedFile.uri }}
+                                            style={styles.previewImage}
+                                            resizeMode="contain"
+                                        />
+                                        <Text style={styles.previewFileName} numberOfLines={1}>
+                                            {selectedFile.name}
+                                        </Text>
+                                        <TouchableOpacity onPress={handleRemoveFile}>
+                                            <Text style={styles.removeFileText}>Hapus gambar</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    <Text style={styles.previewPlaceholder}>
+                                        Belum ada gambar terpilih
+                                    </Text>
+                                )}
+                            </View>
+
+                            <Text style={styles.uploadHint}>
+                                Pastikan nominal dan bukti transfer terlihat jelas.
+                            </Text>
+                        </View>
+
+                        {visibleErrors.paymentProof ? (
+                            <Text style={styles.errorText}>{visibleErrors.paymentProof}</Text>
+                        ) : null}
+                    </View>
+                </ScrollView>
+
+                {/* Bottom Sticky Footer */}
+                <View style={styles.footer}>
+                    <View>
+                        <Text style={styles.footerLabel}>Total Pembayaran</Text>
+                        <Text style={styles.footerPrice}>
+                            Rp {totalPrice.toLocaleString('id-ID')}
+                        </Text>
+                    </View>
+
+                    <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={handleSubmitOrder}
+                        disabled={isSubmitting}
+                        style={[
+                            styles.submitButton,
+                            isSubmitting && styles.submitButtonDisabled,
+                        ]}
+                    >
+                        <Text style={styles.submitButtonText}>
+                            {isSubmitting ? 'Menyimpan Pesanan...' : 'Buat Pesanan'}
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* Validation Popup Modal */}
+                <Modal
+                    visible={Boolean(validationPopupMessage)}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setValidationPopupMessage(null)}
+                >
+                    <View style={styles.modalBackdrop}>
+                        <View style={styles.modalCard}>
+                            <View style={styles.alertCircle}>
+                                <Text style={styles.alertCircleText}>!</Text>
+                            </View>
+                            <Text style={styles.modalTitle}>Data Belum Lengkap</Text>
+                            <Text style={styles.modalMessage}>
+                                {validationPopupMessage}
+                            </Text>
+                            <TouchableOpacity
+                                activeOpacity={0.85}
+                                onPress={() => setValidationPopupMessage(null)}
+                                style={styles.modalPrimaryButton}
                             >
-                                Kembali ke Beranda
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-        </div>
+                                <Text style={styles.modalPrimaryButtonText}>Oke, Lengkapi</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </Modal>
+
+                {/* Date Picker Modal */}
+                <Modal
+                    visible={showDatePicker}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setShowDatePicker(false)}
+                >
+                    <Pressable
+                        style={styles.modalBackdrop}
+                        onPress={() => setShowDatePicker(false)}
+                    >
+                        <Pressable
+                            style={styles.calendarCard}
+                            onPress={(e) => e.stopPropagation()}
+                        >
+                            <View style={styles.calendarHeader}>
+                                <View>
+                                    <Text style={styles.calendarOverline}>
+                                        TANGGAL PENGAMBILAN
+                                    </Text>
+                                    <Text style={styles.calendarMonthTitle}>
+                                        {formatMonthYearId(calendarMonth)}
+                                    </Text>
+                                </View>
+                                <View style={styles.calendarNavGroup}>
+                                    <TouchableOpacity
+                                        onPress={() =>
+                                            setCalendarMonth(
+                                                new Date(
+                                                    calendarMonth.getFullYear(),
+                                                    calendarMonth.getMonth() - 1,
+                                                    1
+                                                )
+                                            )
+                                        }
+                                        style={styles.calendarNavButton}
+                                    >
+                                        <ChevronLeft size={18} color="#A83F68" />
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        onPress={() =>
+                                            setCalendarMonth(
+                                                new Date(
+                                                    calendarMonth.getFullYear(),
+                                                    calendarMonth.getMonth() + 1,
+                                                    1
+                                                )
+                                            )
+                                        }
+                                        style={styles.calendarNavButton}
+                                    >
+                                        <ChevronRight size={18} color="#A83F68" />
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+
+                            <View style={styles.calendarWeekRow}>
+                                {DAY_HEADERS_ID.map((day) => (
+                                    <View key={day} style={styles.calendarCell}>
+                                        <Text style={styles.calendarDayHeaderText}>{day}</Text>
+                                    </View>
+                                ))}
+                            </View>
+
+                            {calendarWeeks.map((week, weekIndex) => (
+                                <View key={weekIndex} style={styles.calendarWeekRow}>
+                                    {week.map((date) => {
+                                        const dateValue = getDateValue(date);
+                                        const isSelected = dateValue === pickupDate;
+                                        const isOutsideMonth =
+                                            date.getMonth() !== calendarMonth.getMonth();
+
+                                        return (
+                                            <TouchableOpacity
+                                                key={dateValue}
+                                                activeOpacity={0.7}
+                                                onPress={() => {
+                                                    setHasInteracted(true);
+                                                    setPickupDate(dateValue);
+                                                    setShowDatePicker(false);
+                                                }}
+                                                style={[
+                                                    styles.calendarCell,
+                                                    styles.calendarDayButton,
+                                                    isSelected && styles.calendarDayButtonSelected,
+                                                ]}
+                                            >
+                                                <Text
+                                                    style={[
+                                                        styles.calendarDayText,
+                                                        isOutsideMonth && styles.calendarDayOutside,
+                                                        isSelected && styles.calendarDayTextSelected,
+                                                    ]}
+                                                >
+                                                    {date.getDate()}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </View>
+                            ))}
+
+                            <View style={styles.calendarFooter}>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        setPickupDate('');
+                                        setShowDatePicker(false);
+                                    }}
+                                    style={styles.calendarFooterButton}
+                                >
+                                    <Text style={styles.calendarFooterText}>Hapus tanggal</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        setHasInteracted(true);
+                                        setPickupDate(getDateValue(today));
+                                        setShowDatePicker(false);
+                                    }}
+                                    style={styles.calendarFooterButton}
+                                >
+                                    <Text style={styles.calendarFooterText}>Hari ini</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </Pressable>
+                    </Pressable>
+                </Modal>
+
+                {/* Pickup Time Picker Modal */}
+                <Modal
+                    visible={showPickupTimeOptions}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setShowPickupTimeOptions(false)}
+                >
+                    <Pressable
+                        style={styles.modalBackdrop}
+                        onPress={() => setShowPickupTimeOptions(false)}
+                    >
+                        <Pressable
+                            style={styles.timeModalCard}
+                            onPress={(e) => e.stopPropagation()}
+                        >
+                            <Text style={styles.timeModalTitle}>Pilih Jam Pengambilan</Text>
+                            <ScrollView
+                                style={styles.timeListScroll}
+                                showsVerticalScrollIndicator
+                            >
+                                {PICKUP_TIME_OPTIONS.map(({ value, label }) => {
+                                    const isSelected = pickupTime === value;
+                                    return (
+                                        <TouchableOpacity
+                                            key={value}
+                                            activeOpacity={0.7}
+                                            onPress={() => {
+                                                setHasInteracted(true);
+                                                setPickupTime(value);
+                                                setShowPickupTimeOptions(false);
+                                            }}
+                                            style={[
+                                                styles.timeOptionRow,
+                                                isSelected && styles.timeOptionRowSelected,
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.timeOptionText,
+                                                    isSelected && styles.timeOptionTextSelected,
+                                                ]}
+                                            >
+                                                {label}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
+                        </Pressable>
+                    </Pressable>
+                </Modal>
+
+                {/* Success Popup Modal */}
+                <Modal
+                    visible={showSuccessModal}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setShowSuccessModal(false)}
+                >
+                    <View style={styles.modalBackdrop}>
+                        <View style={styles.modalCard}>
+                            <View style={styles.successCircle}>
+                                <Text style={{ fontSize: 26 }}>🌸</Text>
+                            </View>
+                            <Text style={styles.successTitle}>Pesanan Berhasil!</Text>
+                            <Text style={styles.orderNumberText}>{orderNumber}</Text>
+                            <Text style={styles.successMessage}>
+                                Terima kasih,{' '}
+                                <Text style={styles.boldText}>
+                                    {recipientName || customerName || 'Pelanggan'}
+                                </Text>
+                                . Admin kami akan segera memverifikasi bukti pembayaran Anda.
+                            </Text>
+
+                            <View style={styles.successActions}>
+                                <TouchableOpacity
+                                    activeOpacity={0.85}
+                                    onPress={() => {
+                                        setShowSuccessModal(false);
+                                        try {
+                                            router.replace('/user/pesanan' as any);
+                                        } catch {
+                                            // fallback
+                                        }
+                                    }}
+                                    style={styles.modalPrimaryButton}
+                                >
+                                    <Text style={styles.modalPrimaryButtonText}>
+                                        Lihat Status Pesanan
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    activeOpacity={0.85}
+                                    onPress={() => {
+                                        setShowSuccessModal(false);
+                                        try {
+                                            router.replace('/user/Katalog' as any);
+                                        } catch {
+                                            // fallback
+                                        }
+                                    }}
+                                    style={styles.modalSecondaryButton}
+                                >
+                                    <Text style={styles.modalSecondaryButtonText}>
+                                        Kembali ke Beranda
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </View>
+                </Modal>
+            </KeyboardAvoidingView>
+        </SafeAreaView>
     );
 }
+
+const styles = StyleSheet.create({
+    safeArea: {
+        flex: 1,
+        backgroundColor: '#FFF8F0',
+    },
+    container: {
+        flex: 1,
+        backgroundColor: '#FFF8F0',
+    },
+    header: {
+        position: 'relative',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 60,
+        paddingHorizontal: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: '#E8A6BD',
+        backgroundColor: '#FFF8F0',
+    },
+    backButton: {
+        position: 'absolute',
+        left: 16,
+        top: 12,
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        backgroundColor: '#FFF8F0',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerTitle: {
+        fontSize: 22,
+        fontWeight: '600',
+        color: '#A83F68',
+    },
+    headerSubtitle: {
+        fontSize: 12,
+        color: '#A83F68',
+        opacity: 0.85,
+        marginTop: 1,
+    },
+    scrollView: {
+        flex: 1,
+    },
+    scrollContent: {
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 24,
+        gap: 14,
+    },
+    card: {
+        backgroundColor: '#FFFFFF',
+        padding: 16,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+    },
+    cardError: {
+        borderColor: '#D9385A',
+    },
+    cardTitle: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#A83F68',
+        marginBottom: 8,
+    },
+    rowBetween: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    labelMuted: {
+        fontSize: 11,
+        color: '#A83F68',
+        opacity: 0.8,
+    },
+    badge: {
+        backgroundColor: '#E8A6BD',
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 10,
+    },
+    badgeText: {
+        color: '#FFF8F0',
+        fontSize: 10,
+        fontWeight: '600',
+    },
+    customerNameText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#A83F68',
+        marginTop: 3,
+        marginBottom: 8,
+    },
+    customerPhoneText: {
+        fontSize: 13,
+        fontWeight: '500',
+        color: '#A83F68',
+        marginTop: 3,
+    },
+    errorText: {
+        color: '#D9385A',
+        fontSize: 11,
+        fontWeight: '500',
+        marginTop: 5,
+        lineHeight: 16,
+    },
+    itemList: {
+        gap: 10,
+    },
+    emptyCartBox: {
+        alignItems: 'center',
+        paddingVertical: 16,
+        paddingHorizontal: 8,
+    },
+    emptyCartText: {
+        fontSize: 12,
+        fontWeight: '500',
+        color: '#A83F68',
+        textAlign: 'center',
+    },
+    emptyCartButton: {
+        marginTop: 10,
+        backgroundColor: '#A83F68',
+        paddingVertical: 8,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+    },
+    emptyCartButtonText: {
+        color: '#FFF8F0',
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    orderItemRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    orderItemImage: {
+        width: 48,
+        height: 48,
+        borderRadius: 10,
+        backgroundColor: '#F7E6E6',
+    },
+    orderItemPlaceholder: {
+        width: 48,
+        height: 48,
+        borderRadius: 10,
+        backgroundColor: '#F7E6E6',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    orderItemInfo: {
+        flex: 1,
+        minWidth: 0,
+    },
+    orderItemName: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#A83F68',
+    },
+    orderItemVariant: {
+        fontSize: 10,
+        color: '#A83F68',
+        opacity: 0.8,
+        marginTop: 2,
+    },
+    orderItemPriceUnit: {
+        fontSize: 11,
+        color: '#A83F68',
+        marginTop: 2,
+    },
+    orderItemTotal: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#A83F68',
+    },
+    summaryFooter: {
+        borderTopWidth: 1,
+        borderTopColor: '#EED7D8',
+        marginTop: 12,
+        paddingTop: 10,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    summaryCount: {
+        fontSize: 11,
+        color: '#A83F68',
+        opacity: 0.8,
+    },
+    summaryPrice: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#A83F68',
+    },
+    toggleLabel: {
+        fontSize: 12,
+        color: '#A83F68',
+        opacity: 0.85,
+    },
+    togglePill: {
+        paddingVertical: 4,
+        paddingHorizontal: 12,
+        borderRadius: 12,
+    },
+    togglePillActive: {
+        backgroundColor: '#A83F68',
+    },
+    togglePillInactive: {
+        backgroundColor: '#D0C2C7',
+    },
+    togglePillText: {
+        color: '#FFF8F0',
+        fontSize: 10,
+        fontWeight: '600',
+    },
+    cardInputsWrapper: {
+        marginTop: 10,
+        gap: 8,
+    },
+    inputLabel: {
+        fontSize: 10,
+        color: '#A83F68',
+        opacity: 0.8,
+        marginBottom: 4,
+    },
+    textInput: {
+        width: '100%',
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        fontSize: 12,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        backgroundColor: '#FFF8F0',
+        color: '#A83F68',
+    },
+    textArea: {
+        minHeight: 68,
+    },
+    inputError: {
+        borderColor: '#D9385A',
+    },
+    scheduleGrid: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    scheduleCol: {
+        flex: 1,
+    },
+    pickerButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        height: 38,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        paddingHorizontal: 10,
+        borderRadius: 10,
+        backgroundColor: '#FFF8F0',
+        gap: 6,
+    },
+    pickerButtonText: {
+        flex: 1,
+        fontSize: 11,
+        color: '#A83F68',
+    },
+    pickerPlaceholder: {
+        color: '#A83F6880',
+    },
+    paymentList: {
+        gap: 8,
+    },
+    paymentOption: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        backgroundColor: '#FFFFFF',
+    },
+    paymentOptionSelected: {
+        borderColor: '#A83F68',
+        backgroundColor: '#F7E6E6',
+    },
+    radioOuter: {
+        width: 16,
+        height: 16,
+        borderRadius: 8,
+        borderWidth: 2,
+        borderColor: '#C4B5BC',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    radioOuterSelected: {
+        borderColor: '#A83F68',
+    },
+    radioInner: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: '#A83F68',
+    },
+    paymentOptionText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#A83F68',
+    },
+    destinationWrapper: {
+        marginTop: 12,
+    },
+    destinationLabel: {
+        fontSize: 11,
+        color: '#A83F68',
+        opacity: 0.8,
+        marginBottom: 4,
+    },
+    destinationBox: {
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        backgroundColor: '#FFF8F0',
+    },
+    destinationNumber: {
+        fontWeight: '600',
+        color: '#A83F68',
+        fontSize: 13,
+    },
+    uploadOuterBox: {
+        borderWidth: 1.5,
+        borderStyle: 'dashed',
+        borderColor: '#A83F68',
+        padding: 16,
+        borderRadius: 16,
+        alignItems: 'center',
+        backgroundColor: '#FFFFFF',
+    },
+    uploadOuterBoxError: {
+        borderColor: '#D9385A',
+    },
+    uploadIconCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#F7E6E6',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 8,
+    },
+    pickImageButton: {
+        backgroundColor: '#A83F68',
+        paddingVertical: 8,
+        paddingHorizontal: 20,
+        borderRadius: 10,
+    },
+    pickImageButtonText: {
+        color: '#FFF8F0',
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    previewBox: {
+        width: '100%',
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: '#E8A6BD',
+        borderRadius: 12,
+        padding: 12,
+        backgroundColor: '#F7E6E6',
+        marginTop: 12,
+        minHeight: 65,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    previewContent: {
+        alignItems: 'center',
+        gap: 6,
+        width: '100%',
+    },
+    previewImage: {
+        width: 140,
+        height: 90,
+        borderRadius: 8,
+    },
+    previewFileName: {
+        fontSize: 10,
+        color: '#A83F68',
+        fontWeight: '600',
+        maxWidth: '90%',
+    },
+    removeFileText: {
+        color: '#A83F68',
+        fontSize: 11,
+        textDecorationLine: 'underline',
+    },
+    previewPlaceholder: {
+        fontSize: 11,
+        color: '#A83F68',
+        opacity: 0.6,
+    },
+    uploadHint: {
+        fontSize: 10,
+        color: '#A83F68',
+        marginTop: 8,
+        opacity: 0.8,
+        textAlign: 'center',
+    },
+    footer: {
+        backgroundColor: '#FFF8F0',
+        borderTopWidth: 1,
+        borderTopColor: '#EED7D8',
+        paddingVertical: 12,
+        paddingHorizontal: 20,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    footerLabel: {
+        fontSize: 10,
+        color: '#A83F68',
+        opacity: 0.85,
+    },
+    footerPrice: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#A83F68',
+        marginTop: 1,
+    },
+    submitButton: {
+        backgroundColor: '#A83F68',
+        paddingVertical: 12,
+        paddingHorizontal: 24,
+        borderRadius: 14,
+    },
+    submitButtonDisabled: {
+        opacity: 0.7,
+    },
+    submitButtonText: {
+        color: '#FFF8F0',
+        fontWeight: '600',
+        fontSize: 13,
+    },
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(42, 24, 31, 0.45)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+    },
+    modalCard: {
+        backgroundColor: '#FFF8F0',
+        borderRadius: 22,
+        paddingVertical: 22,
+        paddingHorizontal: 20,
+        width: '100%',
+        maxWidth: 340,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+    },
+    alertCircle: {
+        width: 50,
+        height: 50,
+        borderRadius: 25,
+        backgroundColor: '#FDECEF',
+        borderWidth: 1.5,
+        borderColor: '#E8A6BD',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 12,
+    },
+    alertCircleText: {
+        fontSize: 22,
+        color: '#D9385A',
+        fontWeight: '700',
+    },
+    modalTitle: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#A83F68',
+        marginBottom: 8,
+    },
+    modalMessage: {
+        fontSize: 12,
+        color: '#49343C',
+        lineHeight: 18,
+        textAlign: 'center',
+        marginBottom: 16,
+    },
+    modalPrimaryButton: {
+        width: '100%',
+        backgroundColor: '#A83F68',
+        paddingVertical: 11,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        alignItems: 'center',
+    },
+    modalPrimaryButtonText: {
+        color: '#FFF8F0',
+        fontWeight: '600',
+        fontSize: 12,
+    },
+    modalSecondaryButton: {
+        width: '100%',
+        backgroundColor: 'transparent',
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        paddingVertical: 10,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        alignItems: 'center',
+    },
+    modalSecondaryButtonText: {
+        color: '#A83F68',
+        fontWeight: '600',
+        fontSize: 12,
+    },
+    calendarCard: {
+        width: '100%',
+        maxWidth: 340,
+        padding: 18,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        borderRadius: 20,
+        backgroundColor: '#FFF8F0',
+    },
+    calendarHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 14,
+    },
+    calendarOverline: {
+        color: '#A83F68',
+        fontSize: 10,
+        opacity: 0.75,
+    },
+    calendarMonthTitle: {
+        color: '#71324D',
+        fontSize: 16,
+        fontWeight: '600',
+        marginTop: 2,
+    },
+    calendarNavGroup: {
+        flexDirection: 'row',
+        gap: 6,
+    },
+    calendarNavButton: {
+        width: 34,
+        height: 34,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        borderRadius: 10,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    calendarWeekRow: {
+        flexDirection: 'row',
+        marginBottom: 4,
+    },
+    calendarCell: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    calendarDayHeaderText: {
+        paddingVertical: 6,
+        color: '#A83F68',
+        fontSize: 10,
+        fontWeight: '600',
+    },
+    calendarDayButton: {
+        height: 36,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'transparent',
+    },
+    calendarDayButtonSelected: {
+        borderColor: '#A83F68',
+        backgroundColor: '#A83F68',
+    },
+    calendarDayText: {
+        fontSize: 12,
+        color: '#49343C',
+    },
+    calendarDayOutside: {
+        color: '#C39AA9',
+    },
+    calendarDayTextSelected: {
+        color: '#FFFFFF',
+        fontWeight: '600',
+    },
+    calendarFooter: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        borderTopWidth: 1,
+        borderTopColor: '#F0DCE2',
+        marginTop: 12,
+        paddingTop: 10,
+    },
+    calendarFooterButton: {
+        paddingVertical: 6,
+        paddingHorizontal: 4,
+    },
+    calendarFooterText: {
+        color: '#A83F68',
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    timeModalCard: {
+        width: '100%',
+        maxWidth: 300,
+        backgroundColor: '#FFF8F0',
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#E8A6BD',
+        overflow: 'hidden',
+        paddingTop: 14,
+    },
+    timeModalTitle: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#A83F68',
+        textAlign: 'center',
+        marginBottom: 10,
+        paddingHorizontal: 16,
+    },
+    timeListScroll: {
+        maxHeight: 280,
+    },
+    timeOptionRow: {
+        paddingVertical: 11,
+        paddingHorizontal: 18,
+        borderTopWidth: 1,
+        borderTopColor: '#F0DCE2',
+    },
+    timeOptionRowSelected: {
+        backgroundColor: '#F7E6E6',
+    },
+    timeOptionText: {
+        fontSize: 13,
+        color: '#A83F68',
+    },
+    timeOptionTextSelected: {
+        fontWeight: '700',
+    },
+    successCircle: {
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        backgroundColor: '#F7E6E6',
+        borderWidth: 2,
+        borderColor: '#E8A6BD',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 14,
+    },
+    successTitle: {
+        fontSize: 20,
+        fontWeight: '700',
+        color: '#A83F68',
+    },
+    orderNumberText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#A83F68',
+        marginTop: 4,
+        marginBottom: 10,
+    },
+    successMessage: {
+        fontSize: 12,
+        color: '#A83F68',
+        lineHeight: 18,
+        textAlign: 'center',
+        marginBottom: 18,
+        opacity: 0.85,
+    },
+    boldText: {
+        fontWeight: '700',
+    },
+    successActions: {
+        width: '100%',
+        gap: 8,
+    },
+});

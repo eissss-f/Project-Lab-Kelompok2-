@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Trash2 } from 'lucide-react-native';
+
 
 const nativeStyles = StyleSheet.create({
         page: {
@@ -400,57 +400,42 @@ export interface CartItem {
     selected: boolean;
 }
 
-const CART_STORAGE_KEY = 'ra_scrafts_cart_v1';
 const MAX_ITEM_QTY = 99;
+
 let inMemoryCart: CartItem[] = [];
+
 const listeners = new Set<() => void>();
 
 function notify() {
     listeners.forEach((fn) => {
         try {
             fn();
-        } catch {}
+        } catch (error) {
+            console.log('Cart listener error:', error);
+        }
     });
 }
 
 export function loadCart(): CartItem[] {
-    if (typeof window !== 'undefined' && window.localStorage) {
-        try {
-            const data = window.localStorage.getItem(CART_STORAGE_KEY);
-            if (data) {
-                const parsed = JSON.parse(data);
-                if (Array.isArray(parsed)) {
-                    return parsed.map((item) => {
-                        const rawQty = Number(item.quantity ?? item.qty ?? 1);
-                        const safeQty = Number.isFinite(rawQty)
-                            ? Math.min(MAX_ITEM_QTY, Math.max(1, Math.floor(rawQty)))
-                            : 1;
-                        return {
-                            ...item,
-                            quantity: safeQty,
-                            qty: safeQty,
-                            selected: Boolean(item.selected),
-                        };
-                    });
-                }
-            }
-        } catch {}
-    }
-    return inMemoryCart.map((item) => ({ ...item, selected: Boolean(item.selected) }));
+    return inMemoryCart.map((item) => {
+        const rawQty = Number(item.quantity ?? item.qty ?? 1);
+
+        const safeQty = Number.isFinite(rawQty)
+            ? Math.min(MAX_ITEM_QTY, Math.max(1, Math.floor(rawQty)))
+            : 1;
+
+        return {
+            ...item,
+            quantity: safeQty,
+            qty: safeQty,
+            selected: Boolean(item.selected),
+        };
+    });
 }
 
 export function saveCart(items: CartItem[]) {
-    inMemoryCart = items;
-    if (typeof window !== 'undefined' && window.localStorage) {
-        try {
-            window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
-        } catch {}
-    }
+    inMemoryCart = items.map((item) => ({ ...item }));
     notify();
-}
-
-if (typeof window !== 'undefined') {
-    inMemoryCart = loadCart();
 }
 
 export function parsePrice(price: string | number): number {
@@ -578,9 +563,7 @@ export const cartActions = {
 };
 
 export function useCart() {
-    const [cartItems, setCartItems] = useState<CartItem[]>(() =>
-        typeof window !== 'undefined' ? loadCart() : []
-    );
+   const [cartItems, setCartItems] = useState<CartItem[]>(() => loadCart());
 
     useEffect(() => {
         setCartItems(loadCart());
@@ -723,28 +706,18 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
             onNavigateToCheckout();
         } else {
             try {
-                router.push('./checkout');
+                router.push('/user/checkout');
             } catch (e) {
                 console.log('Navigating to checkout...', e);
             }
         }
     };
 
-    const handleBack = () => {
-    try {
-        if (typeof router.canGoBack === 'function' && router.canGoBack()) {
-            router.back();
-            return;
-        }
-    } catch {
-        // lanjut ke fallback
-    }
-    try {
-        router.replace('/user/Katalog' as any);
-    } catch {
-        if (typeof window !== 'undefined') {
-            window.location.assign('/user');
-        }
+const handleBack = () => {
+    if (router.canGoBack()) {
+        router.back();
+    } else {
+        router.replace('/user/Katalog');
     }
 };
 
@@ -792,7 +765,7 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                             <Text style={nativeStyles.emptyMessage}>
                                 Yuk pilih buket bunga cantik untuk melengkapi harimu!
                             </Text>
-                            <Pressable onPress={() => router.push('./Katalog')} style={nativeStyles.shopButton}>
+                            <Pressable onPress={() => router.push('/user/Katalog')} style={nativeStyles.shopButton}>
                                 <Text style={nativeStyles.shopButtonText}>Belanja Sekarang</Text>
                             </Pressable>
                         </View>
@@ -848,7 +821,7 @@ export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCh
                                             onPress={() => setItemToDelete(item)}
                                             style={nativeStyles.deleteButton}
                                         >
-                                            <Trash2 size={18} color="#A83F68" strokeWidth={1.8} />
+                                            <Text style={{ fontSize: 16 }}>🗑️</Text>
                                         </Pressable>
                                     </View>
                                 </View>

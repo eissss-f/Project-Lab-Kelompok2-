@@ -17,7 +17,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useGoogleButtonFont } from '../hooks/use-google-button-font';
 import * as WebBrowser from 'expo-web-browser';
-import * as AuthSession from 'expo-auth-session';
 import * as Linking from 'expo-linking';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -143,11 +142,9 @@ export default function LoginScreen() {
 
       // Redirect berbeda untuk web dan Expo Go
       const redirectTo =
-        Platform.OS === 'web'
-          ? `${window.location.origin}/auth/callback`
-          : AuthSession.makeRedirectUri({
-              path: 'auth/callback',
-            });
+  Platform.OS === 'web'
+    ? `${window.location.origin}/auth/callback`
+    : Linking.createURL('auth/callback');
 
       console.log('REDIRECT URL:', redirectTo);
 
