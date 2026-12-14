@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 
 const nativeStyles = StyleSheet.create({
@@ -614,6 +615,7 @@ export function useCart() {
 
 export default function KeranjangPage({ onNavigateToCheckout }: { onNavigateToCheckout?: () => void }) {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const params = useLocalSearchParams<{
         name?: string;
         price?: string;
@@ -722,7 +724,7 @@ const handleBack = () => {
 };
 
     return (
-            <View style={nativeStyles.page}>
+            <View style={[nativeStyles.page, { paddingTop: insets.top }]}>
                 <View style={nativeStyles.header}>
                     <Pressable
                         accessibilityRole="button"
@@ -755,7 +757,10 @@ const handleBack = () => {
 
                 <ScrollView
                     style={nativeStyles.productList}
-                    contentContainerStyle={nativeStyles.productListContent}
+                    contentContainerStyle={[
+                        nativeStyles.productListContent,
+                        { paddingBottom: 16 + insets.bottom },
+                    ]}
                     showsVerticalScrollIndicator={false}
                 >
                     {cartItems.length === 0 ? (
@@ -830,7 +835,7 @@ const handleBack = () => {
                     )}
                 </ScrollView>
 
-                <View style={nativeStyles.footer}>
+                <View style={[nativeStyles.footer, { paddingBottom: Math.max(12, insets.bottom) }]}>
                     <View>
                         <Text style={nativeStyles.totalLabel}>Total Harga</Text>
                         <Text style={nativeStyles.totalPrice}>Rp {totalPrice.toLocaleString('id-ID')}</Text>

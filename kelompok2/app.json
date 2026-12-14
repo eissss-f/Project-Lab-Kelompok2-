@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "kelompok2",
+    "name": "ra_scrafts.id",
     "slug": "kelompok2",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/logo_racrafts.png",
     "scheme": "kelompok2",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -29,8 +29,8 @@
         }
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundColor": "#FFF8F0",
+        "foregroundImage": "./assets/images/logo_racrafts.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
@@ -45,8 +45,8 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
+          "backgroundColor": "#FFF8F0",
+          "image": "./assets/images/logo_racrafts.png",
           "imageWidth": 76
         }
       ],

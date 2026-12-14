@@ -13,6 +13,7 @@ import {
   FlatList,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageCircle, Search, ShoppingCart, X } from 'lucide-react-native';
 import ProductCard from '../../components/ProductCard';
 import { supabase } from '../../../lib/supabase';
@@ -46,6 +47,14 @@ interface SupabaseVariant {
 
 const CATEGORIES = ['Semua', 'Bunga', 'Uang', 'Snack', 'Boneka'];
 
+const CATEGORY_KEYWORDS: Record<string, string[]> = {
+  Semua: [],
+  Bunga: ['bunga'],
+  Uang: ['uang'],
+  Snack: ['snack'],
+  Boneka: ['boneka'],
+};
+
 const FALLBACK_IMAGE =
   'https://images.unsplash.com/photo-1561181286-d3fee7d55364?auto=format&fit=crop&w=600&q=80';
 
@@ -64,6 +73,7 @@ const toNumber = (value: number | string | null | undefined) => {
 
 export default function Katalog() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState('Semua');
@@ -129,7 +139,7 @@ export default function Katalog() {
             lowestPrice > 0
               ? formatRupiah(lowestPrice)
               : 'Harga belum tersedia',
-          category: item.category,
+          category: (item.category ?? '').trim(),
           imageUrl: item.photo || FALLBACK_IMAGE,
         };
       });
@@ -170,9 +180,12 @@ export default function Katalog() {
   );
 
   const filteredProducts = products.filter((product) => {
+    const normalizedCategory = product.category.trim().toLowerCase();
+    const keywords = CATEGORY_KEYWORDS[activeCategory] ?? [];
+
     const matchesCategory =
       activeCategory === 'Semua' ||
-      product.category.toLowerCase() === activeCategory.toLowerCase();
+      keywords.some((keyword) => normalizedCategory.includes(keyword));
 
     const matchesSearch = product.name
       .toLowerCase()
@@ -182,7 +195,15 @@ export default function Katalog() {
   });
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+        },
+      ]}
+    >
       <StatusBar barStyle="dark-content" />
 
       {/* Header Toko */}
@@ -199,7 +220,12 @@ export default function Katalog() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingBottom: 90 + insets.bottom,
+          },
+        ]}
       >
         {/* Intro */}
         <View style={styles.introContainer}>
@@ -319,7 +345,12 @@ export default function Katalog() {
 
       {/* Tombol Floating Chatbot AI */}
       <TouchableOpacity
-        style={styles.chatbotFab}
+        style={[
+          styles.chatbotFab,
+          {
+            bottom: 24 + insets.bottom,
+          },
+        ]}
         activeOpacity={0.85}
         onPress={() => router.push('/user/chatbot' as any)}
       >
