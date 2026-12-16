@@ -25,15 +25,16 @@
 2. [Cara Instalasi](#2-cara-instalasi)
 3. [Akun & Peran](#3-akun--peran)
 4. [Panduan per Fitur (Pelanggan)](#4-panduan-per-fitur-pelanggan)
-   - [4.1 Daftar Akun & Masuk](#41-daftar-akun--masuk)
-   - [4.2 Katalog & Detail Produk](#42-katalog--detail-produk)
-   - [4.3 Keranjang & Checkout (Transfer Manual)](#43-keranjang--checkout-transfer-manual)
-   - [4.4 Pesanan Saya & Bantuan](#44-pesanan-saya--bantuan)
-   - [4.5 Profil & Keamanan Akun](#45-profil--keamanan-akun)
-   - [4.6 Asisten Buket (Chatbot)](#46-asisten-buket-chatbot)
+  - [4.1 Daftar Akun & Masuk](#41-daftar-akun--masuk)
+  - [4.2 Katalog & Detail Produk](#42-katalog--detail-produk)
+  - [4.3 Keranjang & Checkout (Transfer Manual)](#43-keranjang--checkout-transfer-manual)
+  - [4.4 Pesanan Saya & Bantuan](#44-pesanan-saya--bantuan)
+  - [4.5 Profil & Keamanan Akun](#45-profil--keamanan-akun)
+  - [4.6 Asisten Buket (Chatbot)](#46-asisten-buket-chatbot)
 5. [Troubleshooting](#5-troubleshooting)
 6. [FAQ](#6-faq)
 7. [Changelog](#7-changelog)
+8. [Panduan per Fitur (Admin)](#8-panduan-per-fitur-admin)
 
 ---
 
@@ -80,8 +81,8 @@ Setiap panduan mengikuti pola: tujuan, prasyarat, langkah bernomor, apa yang ter
 
 #### Splash Page & Daftar akun baru
 
-1. Buka aplikasi. Layar **Splash Page** (*ra_scrafts.id*) tampil terlebih dahulu sebelum beralih ke layar **"Selamat Datang"** (*Masuk untuk melanjutkan*)[cite: 1, 3].
-2. Ketuk tautan **Daftar** di bagian bawah layar masuk. Layar **"Daftar Akun"** (*Buat akun untuk mulai berbelanja*) tampil[cite: 3].
+1. Buka aplikasi. Layar **Splash Page** (*ra_scrafts.id*) tampil terlebih dahulu sebelum beralih ke layar **"Selamat Datang"** (*Masuk untuk melanjutkan*).
+2. Ketuk tautan **Daftar** di bagian bawah layar masuk. Layar **"Daftar Akun"** (*Buat akun untuk mulai berbelanja*) tampil.
 
 #### Daftar akun baru
 
@@ -143,8 +144,14 @@ Setiap panduan mengikuti pola: tujuan, prasyarat, langkah bernomor, apa yang ter
 | Google belum mengembalikan pengguna ke aplikasi. … | Proses Google terputus; ulangi dari awal [belum teruji] |
 
 ![Splash Page](screenshot/01-splash.jpeg)
+
+
 ![Halaman Masuk](screenshot/02-login.jpeg)
+
+
 ![Masuk gagal: email atau password salah](screenshot/03-login-gagal.jpeg)
+
+
 ![Halaman Daftar Akun](screenshot/04-register.jpeg)
 
 ### 4.2 Katalog & Detail Produk
@@ -236,14 +243,22 @@ Judul popup selalu "Data Belum Lengkap", termasuk untuk pesan gagal simpan.
 
 ![Halaman Keranjang](screenshot/08-keranjang.jpeg)
 
+
+
 ![Halaman Keranjang](screenshot/08-keranjang-kosong.jpeg)
 
+
+
 ![Halaman Keranjang](screenshot/08-keranjang-batas-jumlah.jpeg)
+
+
+
 
 ![Checkout: data pemesan, ringkasan, jadwal, pembayaran dan bukti transfer](screenshot/09-checkout.jpeg)
 
 
 ![Popup Data Belum Lengkap](screenshot/10-popup-data-belum-lengkap.jpeg)
+
 
 ![Popup Pesanan Berhasil](screenshot/11-popup-pesanan-berhasil.jpeg)
 
@@ -270,9 +285,12 @@ Layar Bantuan juga menyatakan: kontak toko belum tersedia di aplikasi; untuk ban
 
 ![Halaman Pesanan Saya](screenshot/12-pesanan.jpeg)
 
+
 ![Detail pesanan terbuka](screenshot/13-pesanan-detail.jpeg)
 
+
 ![Halaman Bantuan](screenshot/14-bantuan.jpeg)
+
 
 ### 4.5 Profil & Keamanan Akun
 
@@ -306,9 +324,12 @@ Layar Bantuan juga menyatakan: kontak toko belum tersedia di aplikasi; untuk ban
 
 ![Halaman Profil](screenshot/15-profil.jpeg)
 
+
 ![Popup Edit profil](screenshot/16-edit-profil.jpeg)
 
+
 ![Konfirmasi Keluar](screenshot/17-logout-konfirmasi.jpeg)
+
 
 ### 4.6 Asisten Buket (Chatbot)
 
@@ -403,5 +424,117 @@ Di server (Supabase). Aplikasi tidak menampilkan password dalam bentuk apa pun.
 
 > Aturan: setiap build baru (naik versi) wajib memeriksa ulang panduan ini —
 > langkah, screenshot, dan changelog diperbarui bersamaan dengan rilis.
-```[cite: 3]
 
+---
+
+
+
+
+
+
+
+### 8. PANDUAN ADMIN
+
+**Navigasi utama admin:** bilah di bagian bawah layar memiliki empat tab: **Beranda**, **Pesanan**, **Produk**, dan **Akun**.
+
+### 8.1 Beranda Admin (Dashboard)
+
+**Tujuan:** melihat ringkasan jumlah produk, pesanan masuk, pesanan menunggu verifikasi, pesanan sedang diproses, serta daftar pesanan terbaru.  
+**Prasyarat:** masuk sebagai akun Admin; koneksi internet aktif.
+
+1. Buka tab **Beranda** (**ra_scrafts.id Admin**).
+2. Periksa empat kartu ringkasan: **Jumlah Produk**, **Pesanan Masuk**, **Menunggu Verifikasi**, dan **Sedang Diproses**.
+3. Gulir ke bagian **Pesanan Terbaru** (ketuk **Lihat semua** / **Tutup** bila pesanan lebih dari 3).
+
+**Apa yang terlihat:** nilai ringkasan per kategori dan kartu pesanan terbaru (nama pelanggan, produk, tanggal, foto, dan status).  
+**Bila gagal:** indikator memuat tampil saat data diambil, atau teks *"Belum ada pesanan terbaru dari user."* bila belum ada pesanan.
+
+![Beranda Admin](screenshot/19-admin-beranda.jpeg)
+
+### 8.2 Kelola Pesanan Masuk
+
+**Tujuan:** memantau seluruh pesanan masuk beserta status, item pesanan, tanggal pesanan, dan catatan pesanan.  
+**Prasyarat:** masuk sebagai akun Admin; koneksi internet aktif.
+
+1. Ketuk tab **Pesanan** (atau pilih menu **Kelola Pesanan Masuk**).
+2. Ketuk *dropdown* filter status (**Semua Status**, **Menunggu Pembayaran**, **Menunggu Verifikasi**, **Diproses**, **Siap Diambil**, **Selesai**, **Dibatalkan**) untuk menyaring pesanan.
+3. Periksa nomor pesanan, nama pelanggan, badge status, daftar produk & ukuran, jumlah item & total harga, tanggal pesanan, serta **Catatan Pesanan**.
+
+**Apa yang terlihat:** daftar kartu pesanan terperbarui otomatis saat ada perubahan data pesanan/item.  
+**Bila gagal:** tampil teks kosong jika tidak ada pesanan/sesuai filter, atau alert *"Gagal Memuat Pesanan"* bila gagal memuat data.
+
+![Kelola Pesanan Admin](screenshot/20-admin-kelola-pesanan.jpeg)
+
+### 8.3 Kelola Koleksi Buket (Produk & Varian)
+
+**Tujuan:** menambah produk buket baru, mengubah data/varian ukuran (`S`, `M`, `XL`), atau menghapus produk.  
+**Prasyarat:** masuk sebagai akun Admin; izin galeri aktif jika memilih foto dari perangkat (maksimal 5 MB).
+
+#### Tambah atau Edit Buket
+
+1. Ketuk tab **Produk** (**Koleksi Buket**), lalu ketuk **Tambah Buket Baru** (atau ketuk ikon edit pada kartu produk untuk **Edit Buket**).
+2. Ketuk **Pilih Foto dari Galeri** bila ingin memilih foto produk.
+3. Isi **Nama Buket** (wajib, 3–100 karakter, mengandung huruf, tidak duplikat), pilih **Kategori** (**Buket Uang**, **Buket Bunga**, **Buket Boneka**, **Buket Snack**), dan isi **Deskripsi** (opsional, maksimal 500 karakter).
+4. Isi **Harga (Rp)** dan **Stok** minimal satu ukuran (**S**, **M**, atau **XL**).
+5. Ketuk **Simpan Buket**.
+
+#### Hapus Buket
+
+1. Ketuk ikon tempat sampah pada kartu produk.
+2. Pada modal **Hapus Produk**, ketuk **Hapus** (atau **Batal**).
+
+**Apa yang terlihat:** modal **Berhasil** muncul dan daftar **Koleksi Buket** diperbarui.  
+**Bila gagal:** kolom bermasalah diberi garis merah beserta pesan validasi/modal **Peringatan**, atau modal **Gagal Menyimpan** / **Gagal Menghapus** bila proses gagal.
+
+![Kelola Produk Admin](screenshot/21-admin-produk.jpeg)
+
+![Tambah/Edit Buket](screenshot/22-admin-tambah-produk.jpeg)
+
+![Modal Hapus Buket](screenshot/23-admin-hapus-produk.jpeg)
+
+
+### 8.4 Verifikasi Pembayaran
+
+**Tujuan:** memeriksa bukti transfer pesanan berstatus *Menunggu Verifikasi* dan menyimpan keputusan verifikasi.  
+**Prasyarat:** masuk sebagai akun Admin; koneksi internet aktif.
+
+1. Buka halaman **Verifikasi Pembayaran** (**Menunggu verifikasi**).
+2. Periksa nomor pesanan, nama pelanggan, nominal transfer, waktu pesan/transfer, serta **Lihat bukti pembayaran**.
+3. Pilih status verifikasi: **Valid**, **Diperbaiki**, atau **Ditolak**.
+4. Bila memilih **Diperbaiki** atau **Ditolak**, isi **Keterangan / Alasan** (wajib).
+5. Ketuk **Simpan & Proses Keputusan**.
+
+**Apa yang terlihat:** status pesanan diperbarui (**Valid** → *Diproses* / *Sedang Diproses*, **Diperbaiki** → *Menunggu Pembayaran*, **Ditolak** → *Dibatalkan*), catatan ditambahkan bila diisi, dan modal **Berhasil** muncul.  
+**Bila gagal:** modal **Perhatian** tampil jika alasan *Diperbaiki*/*Ditolak* kosong, atau modal **Gagal** bila gagal menyimpan.
+
+![Verifikasi Pembayaran Admin](screenshot/24-admin-verifikasi.jpeg)
+
+### 8.5 Update Progres Pesanan
+
+**Tujuan:** memperbarui progres pesanan aktif (`diproses`, `siap_diambil`, `selesai`).  
+**Prasyarat:** masuk sebagai akun Admin; koneksi internet aktif.
+
+1. Buka halaman **Progres pesanan**.
+2. Pada kartu pesanan aktif, ketuk salah satu *chip* status: **Sedang Dibuat**, **Siap Diambil**, atau **Selesai**.
+
+**Apa yang terlihat:** *chip* status terpilih aktif dan status pesanan langsung diperbarui.  
+**Bila gagal:** muncul alert *"Gagal"* bila gagal memuat atau memperbarui status.
+
+![Update Progres Pesanan Admin](screenshot/25-admin-status.jpeg)
+
+### 8.6 Profil & Logout Admin
+
+**Tujuan:** melihat profil admin, mengakses pintasan menu admin, dan keluar dari mode admin.  
+**Prasyarat:** sudah masuk sebagai akun Admin.
+
+1. Ketuk tab **Akun** atau ikon profil di pojok kanan atas untuk membuka **Profil Admin**.
+2. Gunakan pintasan **Akses Cepat Admin** bila ingin berpindah ke **Kelola Pesanan Masuk**, **Kelola Koleksi Buket**, **Verifikasi Pembayaran**, atau **Update Progres Buket**.
+3. Ketuk **Keluar dari Mode Admin**, lalu pilih **Keluar** pada modal **Konfirmasi Logout** (atau **Batal**).
+
+**Apa yang terlihat:** status akun terhubung tampil pada kartu profil, dan setelah keluar aplikasi kembali ke halaman masuk (`/login`).  
+**Bila gagal:** jika gagal keluar, tampil modal **Gagal Logout** beserta pesan error.
+
+![Profil Admin](screenshot/27-admin-profil.jpeg)
+
+![Konfirmasi Logout Admin](screenshot/28-admin-logout.jpeg)
+```[cite: 3]
