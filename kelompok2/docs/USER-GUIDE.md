@@ -1,7 +1,7 @@
 # User Guide — ra_scrafts.id (Panduan Pelanggan)
 
 **Versi:** 1.0.0  
-**Tanggal:** 12 Desember 2026  
+**Tanggal:** 13 Desember 2026  
 **Kelompok:** Kelompok 2  
 **Anggota:**
 - Adam Fadli (2488010028)
