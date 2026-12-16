@@ -420,7 +420,7 @@ Di server (Supabase). Aplikasi tidak menampilkan password dalam bentuk apa pun.
 
 | Versi | Tanggal | Perubahan |
 | --- | --- | --- |
-| 1.0.0 | 10 Desember 2026 | Build APK pertama yang diuji di HP Android: alur pelanggan (daftar, masuk, katalog, keranjang, checkout transfer manual, pesanan, profil, bantuan) dan Asisten Buket |
+| 1.0.0 | 13 Desember 2026 | Build APK pertama yang diuji di HP Android: alur pelanggan (daftar, masuk, katalog, keranjang, checkout transfer manual, pesanan, profil, bantuan) dan Asisten Buket |
 
 > Aturan: setiap build baru (naik versi) wajib memeriksa ulang panduan ini —
 > langkah, screenshot, dan changelog diperbarui bersamaan dengan rilis.
@@ -537,4 +537,3 @@ Di server (Supabase). Aplikasi tidak menampilkan password dalam bentuk apa pun.
 ![Profil Admin](screenshot/27-admin-profil.jpeg)
 
 ![Konfirmasi Logout Admin](screenshot/28-admin-logout.jpeg)
-```[cite: 3]
